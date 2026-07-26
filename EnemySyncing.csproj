@@ -16,8 +16,8 @@
 
     <ItemGroup>
         <Reference Include="SSMP">
-            <HintPath>lib\SSMP.dll</HintPath>
-            <HintPath>..\SSMP-main\SSMP\obj\Debug\netstandard2.1\SSMP.dll</HintPath>
+            <HintPath>lib/SSMP.dll</HintPath>
+            <HintPath>../SSMP-main/SSMP/obj/Debug/netstandard2.1/SSMP.dll</HintPath>
             <Private>false</Private>
         </Reference>
     </ItemGroup>
