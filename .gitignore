@@ -1,0 +1,27 @@
+# Build and compile outputs
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+
+# Visual Studio & IDE files
+.vs/
+.idea/
+.vscode/
+*.user
+*.userosv
+*.suo
+*.userprefs
+*.sln.docstates
+*.cache
+
+# OS generated files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Compiled binaries
+*.dll
+*.pdb
+*.mdb
+*.nupkg
