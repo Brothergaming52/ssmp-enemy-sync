@@ -118,15 +118,23 @@ The compiled binary will be placed in `bin/Release/netstandard2.1/EnemySyncing.d
 
 ---
 
+## 🙌 Credits & Acknowledgements
+
+- **Brothergaming52** – Creator & Lead Developer
+- **FieryCGamingz** – Addon Tester & Quality Assurance
+
+---
+
 ## ☕ Support the Project
 
 <div align="center">
 
-If this addon improved your Silksong co-op experience, consider supporting development!
+If this addon improved your Silksong co-op experience, consider supporting the development & testing team!
 
-[![Ko-fi](https://img.shields.io/badge/Ko--fi-Buy%20me%20a%20coffee-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/brothergaming52)
+[![Brothergaming52 Ko-fi](https://img.shields.io/badge/Brothergaming52-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/brothergaming52)
+[![FieryCGamingz Ko-fi](https://img.shields.io/badge/FieryCGamingz%20(Tester)-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/fierycgamingz)
 
-**[ko-fi.com/brothergaming52](https://ko-fi.com/brothergaming52)**
+**[ko-fi.com/brothergaming52](https://ko-fi.com/brothergaming52)** · **[ko-fi.com/fierycgamingz](https://ko-fi.com/fierycgamingz)**
 
 </div>
 
