@@ -1,10 +1,11 @@
-    name: Build SSMP Enemy Syncing Addon
+name: Build SSMP Enemy Syncing Addon
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "master" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "master" ]
+  workflow_dispatch:
 
 jobs:
   build:
@@ -18,8 +19,5 @@ jobs:
       with:
         dotnet-version: '8.0.x'
 
-    - name: Restore dependencies
-      run: dotnet restore EnemySyncing.sln
-
-    - name: Build
-      run: dotnet build EnemySyncing.sln --configuration Release --no-restore
+    - name: Build Addon
+      run: dotnet build EnemySyncing.csproj --configuration Release
