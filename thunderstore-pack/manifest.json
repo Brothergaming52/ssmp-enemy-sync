@@ -1,0 +1,10 @@
+{
+  "name": "BasicEnemySync",
+  "version_number": "1.0.1",
+  "website_url": "https://github.com/Brothergaming52/EnemySyncing",
+  "description": "Comprehensive Enemy, Boss & Cocoon Revive sync for SSMP. (WIP: Mod is in active development; game-breaking bugs may occur).",
+  "dependencies": [
+    "BepInEx-BepInExPack_Silksong-5.4.2304",
+    "SSMP-SSMP-0.3.1"
+  ]
+}

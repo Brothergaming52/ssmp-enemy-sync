@@ -7,7 +7,7 @@ namespace EnemySyncing;
 /// Registers the client and server addons with SSMP so the DLL can live in its own
 /// BepInEx plugins subfolder instead of needing to be placed next to SSMP.dll.
 /// </summary>
-[BepInPlugin("bg52.enemysync.ssmp", "EnemySyncing", "1.0.1")]
+[BepInPlugin("bg52.enemysync.ssmp", "BasicEnemySync", "1.0.1")]
 [BepInDependency("ssmp", BepInDependency.DependencyFlags.SoftDependency)]
 public class EnemySyncingPlugin : BaseUnityPlugin {
     private void Awake() {
