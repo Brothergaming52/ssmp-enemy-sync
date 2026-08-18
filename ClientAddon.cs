@@ -10,6 +10,7 @@ using GlobalEnums;
 using EnemySyncing.Networking;
 using EnemySyncing.Components;
 using EnemySyncing.Boss;
+using EnemySyncing.Patches;
 
 namespace EnemySyncing;
 
@@ -18,7 +19,7 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
     public IClientApi? Api => _clientApi;
 
     protected override string Name => "EnemySyncingAddon";
-    protected override string Version => "1.0.0";
+    protected override string Version => "1.0.1";
     public override bool NeedsNetwork => true;
     public override uint ApiVersion => 1;
 
@@ -26,6 +27,16 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
     private IClientAddonNetworkSender<EnemySyncPacketId>? _clientSender;
     private ushort _localPlayerId = ushort.MaxValue;
     public ushort LocalPlayerId => _localPlayerId;
+
+    public ushort SceneOwnerId = ushort.MaxValue;
+    public bool IsLocalSceneOwner => (SceneOwnerId == _localPlayerId || SceneOwnerId == ushort.MaxValue || GetPlayersInSceneCount() <= 1);
+    public bool IsSceneOwner => IsLocalSceneOwner;
+
+    public int GetPlayersInSceneCount() {
+        int count = 1;
+        foreach (var p in GetPlayersInScene()) count++;
+        return count;
+    }
 
     public readonly Dictionary<string, Vector3> LastKnownPositions = new();
     public readonly Dictionary<string, float> LastKnownScales = new();
@@ -67,10 +78,11 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
         receiver.RegisterPacketHandler<SpawnProjectilePacket>(EnemySyncPacketId.SpawnProjectile, HandleSpawnProjectile);
         receiver.RegisterPacketHandler<PlayerIdNotifyPacket>(EnemySyncPacketId.PlayerIdNotify, HandlePlayerIdNotify);
         receiver.RegisterPacketHandler<EnemyFsmStatePacket>(EnemySyncPacketId.EnemyFsmState, HandleEnemyFsmState);
-        receiver.RegisterPacketHandler<EnemyChildStatesPacket>(EnemySyncPacketId.EnemyChildStates, HandleEnemyChildStates);
         receiver.RegisterPacketHandler<BossSyncRequestPacket>(EnemySyncPacketId.BossSyncRequest, HandleBossSyncRequest);
         receiver.RegisterPacketHandler<PlayerCocoonPacket>(EnemySyncPacketId.PlayerCocoon, HandlePlayerCocoon);
         receiver.RegisterPacketHandler<CocoonDamagePacket>(EnemySyncPacketId.CocoonDamage, HandleCocoonDamage);
+        receiver.RegisterPacketHandler<SceneOwnerNotifyPacket>(EnemySyncPacketId.SceneOwnerNotify, HandleSceneOwnerNotify);
+        receiver.RegisterPacketHandler<VerifyEnemyDieRequestPacket>(EnemySyncPacketId.VerifyEnemyDieRequest, HandleVerifyEnemyDieRequest);
 
         // Client events
         clientApi.ClientManager.ConnectEvent += OnClientConnect;
@@ -122,8 +134,7 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
 
         PrefabCache.Clear();
         FailedPrefabSearches.Clear();
-        CocoonedPlayers.Clear();
-        BossSyncManager.ClearScenePathCache();
+        SceneOwnerId = ushort.MaxValue;
 
         Debug.Log($"[EnemySync] Scene changed to '{next.name}'. Cleared state cache.");
     }
@@ -143,7 +154,7 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
     }
 
     private void HandlePlayerIdNotify(PlayerIdNotifyPacket packet) {
-        _localPlayerId = packet.PlayerId;
+        _localPlayerId = packet.AssignedPlayerId;
         Debug.Log($"[EnemySync] Assigned local player ID: {_localPlayerId}");
     }
 
@@ -159,12 +170,50 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
             EnemySyncPacketId.RequestPlayerId => new RequestPlayerIdPacket(),
             EnemySyncPacketId.PlayerIdNotify => new PlayerIdNotifyPacket(),
             EnemySyncPacketId.EnemyFsmState => new EnemyFsmStatePacket(),
-            EnemySyncPacketId.EnemyChildStates => new EnemyChildStatesPacket(),
             EnemySyncPacketId.BossSyncRequest => new BossSyncRequestPacket(),
             EnemySyncPacketId.PlayerCocoon => new PlayerCocoonPacket(),
             EnemySyncPacketId.CocoonDamage => new CocoonDamagePacket(),
+            EnemySyncPacketId.SceneOwnerNotify => new SceneOwnerNotifyPacket(),
+            EnemySyncPacketId.VerifyEnemyDieRequest => new VerifyEnemyDieRequestPacket(),
             _ => throw new ArgumentException("Unknown packet ID")
         };
+    }
+
+    private void HandleSceneOwnerNotify(SceneOwnerNotifyPacket packet) {
+        SceneOwnerId = packet.SceneOwnerId;
+        Debug.Log($"[EnemySync] Scene Owner updated: {SceneOwnerId} (isLocalOwner: {IsLocalSceneOwner})");
+    }
+
+    private void HandleVerifyEnemyDieRequest(VerifyEnemyDieRequestPacket packet) {
+        if (!IsLocalSceneOwner) return;
+        if (string.IsNullOrEmpty(packet.EnemyName)) return;
+
+        Debug.Log($"[EnemySync] Scene Owner verifying death request for '{packet.EnemyName}' from player {packet.RequesterPlayerId}");
+
+        var ea = FindEnemyAvatar(packet.EnemyName);
+        if (ea != null) {
+            var hm = ea.GetComponent<HealthManager>();
+            if (hm != null) {
+                hm.hp = 0;
+            }
+        }
+
+        DeadEnemies.Add(packet.EnemyName);
+        var activeSceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+        if (!string.IsNullOrEmpty(activeSceneName)) {
+            if (!SceneDeadEnemies.TryGetValue(activeSceneName, out var deadSet)) {
+                deadSet = new HashSet<string>();
+                SceneDeadEnemies[activeSceneName] = deadSet;
+            }
+            deadSet.Add(packet.EnemyName);
+        }
+
+        var diePacket = new EnemyDiePacket {
+            EnemyName = packet.EnemyName,
+            AttackDirection = packet.AttackDirection,
+            AttackType = packet.AttackType
+        };
+        SendPacket(EnemySyncPacketId.EnemyDie, diePacket);
     }
 
     public void SendPacket(EnemySyncPacketId packetId, IPacketData packet) {
@@ -228,7 +277,15 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
         if (FailedPrefabSearches.Contains(cleanName)) return null;
 
         if (PrefabCache.TryGetValue(cleanName, out var cachedPrefab) && cachedPrefab != null) {
-            return cachedPrefab;
+            if (cachedPrefab.scene.IsValid()) {
+                if (cachedPrefab.TryGetComponent<EnemyAvatar>(out var cachedEa) && cachedEa.isBoss) {
+                    PrefabCache.Remove(cleanName);
+                } else {
+                    return cachedPrefab;
+                }
+            } else {
+                return cachedPrefab;
+            }
         }
 
         GameObject? exactInvalid = null;
@@ -246,6 +303,8 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
                     exactInvalid = go;
                     break;
                 } else if (exactValid == null) {
+                    if (go.TryGetComponent<EnemyAvatar>(out var ea) && ea.isBoss) continue;
+                    if (hm.hp > 100) continue;
                     exactValid = go;
                 }
             }
@@ -253,21 +312,28 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
 
         var resolved = exactInvalid ?? exactValid;
 
-        // Fallback search: some boss spawns (hazards, projectiles) don't have HealthManager
+        // Fallback search: some boss spawns (hazards, projectiles, telegraph indicators) don't have HealthManager
         // Search all GameObjects to find the prefab in the asset pool
         if (resolved == null) {
             exactInvalid = null;
             exactValid = null;
+            string cleanLower = cleanName.ToLower();
+
             foreach (var go in Resources.FindObjectsOfTypeAll<GameObject>()) {
                 if (go == null) continue;
-                string goClean = GetPrefabNameFromName(go.name);
+                string goNameLower = go.name.ToLower();
+                string goCleanLower = GetPrefabNameFromName(go.name).ToLower();
                 bool isInvalidScene = !go.scene.IsValid();
 
-                if (go.name == cleanName || goClean == cleanName) {
+                bool matches = go.name == cleanName || goCleanLower == cleanLower ||
+                               goNameLower.Contains(cleanLower) || cleanLower.Contains(goCleanLower);
+
+                if (matches) {
                     if (isInvalidScene) {
                         exactInvalid = go;
                         break;
                     } else if (exactValid == null) {
+                        if (go.TryGetComponent<EnemyAvatar>(out var ea) && ea.isBoss) continue;
                         exactValid = go;
                     }
                 }
@@ -284,17 +350,23 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
         return resolved;
     }
 
-    public EnemyAvatar? FindEnemyAvatar(string name, bool autoSpawn = false, Vector3? spawnPos = null) {
+    public EnemyAvatar? FindEnemyAvatar(string name, bool autoSpawn = false, Vector3? spawnPos = null, bool excludeBosses = false) {
         if (string.IsNullOrEmpty(name)) return null;
         if (EnemyAvatar.ActiveAvatars.TryGetValue(name, out var avatar) && avatar != null) {
-            return avatar;
+            if (excludeBosses && avatar.isBoss) {
+                // Skip main scene boss when looking up spawned projectile/clone
+            } else {
+                return avatar;
+            }
         }
+
+        string normTarget = BossSyncManager.NormalizePath(name);
 
         foreach (var av in EnemyAvatar.ActiveAvatars.Values) {
             if (av != null && av.gameObject != null) {
-                if (av.enemyName == name || av.gameObject.name == name) {
-                    return av;
-                }
+                if (excludeBosses && av.isBoss) continue;
+                if (av.enemyName == name || av.gameObject.name == name) return av;
+                if (!string.IsNullOrEmpty(normTarget) && BossSyncManager.NormalizePath(av.enemyName) == normTarget) return av;
             }
         }
 
@@ -304,7 +376,8 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
                 if (root == null) continue;
                 foreach (var av in root.GetComponentsInChildren<EnemyAvatar>(true)) {
                     if (av != null && av.gameObject != null) {
-                        if (av.enemyName == name || av.gameObject.name == name) {
+                        if (excludeBosses && av.isBoss) continue;
+                        if (av.enemyName == name || av.gameObject.name == name || (!string.IsNullOrEmpty(normTarget) && BossSyncManager.NormalizePath(av.enemyName) == normTarget)) {
                             EnemyAvatar.ActiveAvatars[name] = av;
                             return av;
                         }
@@ -323,7 +396,6 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
                 return null;
             }
             string prefabName = GetPrefabNameFromName(name);
-
             var prefab = FindPrefab(prefabName);
             if (prefab != null) {
                 Vector3 pos = spawnPos ?? Vector3.zero;
@@ -353,6 +425,7 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
                 }
 
                 ea.ReEnableFSMs();
+                EnemyAvatar.ActiveAvatars[name] = ea;
                 Debug.Log($"[EnemySync] Auto-spawned missing enemy '{name}' from prefab '{prefabName}' at {pos} (controller: {ea.controllerId})");
                 return ea;
             }
@@ -373,8 +446,7 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
 
         var ea = FindEnemyAvatar(packet.EnemyName);
         if (ea != null && ea.isBoss && ea.isController) {
-            Debug.Log($"[EnemySync] Received BossSyncRequest for '{packet.EnemyName}'. Sending child + FSM states.");
-            ea.SendChildStates();
+            Debug.Log($"[EnemySync] Received BossSyncRequest for '{packet.EnemyName}'. Sending FSM states.");
             ea.SendAllFsmStates();
         }
     }
@@ -388,6 +460,8 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
         Debug.Log("[EnemySync] Local player entered cocoon state!");
 
         SetCocoonInputsEnabled(false);
+
+        originalEnabledRenderers.Clear();
 
         if (HeroController.instance != null) {
             var hc = HeroController.instance;
@@ -415,6 +489,13 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
             if (heroBoxObj != null) {
                 originalHeroBoxLayer = heroBoxObj.layer;
             }
+
+            // Capture ONLY renderers that are currently enabled before cocooning
+            foreach (var r in hc.GetComponentsInChildren<Renderer>(false)) {
+                if (r != null && r.enabled && r.gameObject.name != "LocalCocoonVisual") {
+                    originalEnabledRenderers.Add(r);
+                }
+            }
         }
 
         var cocoonPacket = new PlayerCocoonPacket {
@@ -438,43 +519,72 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
         SetCocoonInputsEnabled(true);
 
         if (HeroController.instance != null) {
-            HeroController.instance.acceptingInput = true;
+            var hc = HeroController.instance;
+            hc.acceptingInput = true;
 
-            HeroController.instance.gameObject.layer = originalHeroLayer > 0 ? originalHeroLayer : 9;
-            var heroBoxObj = HeroController.instance.transform.Find("HeroBox")?.gameObject;
+            hc.gameObject.layer = (originalHeroLayer > 0 && originalHeroLayer != 11) ? originalHeroLayer : 9;
+            var heroBoxObj = hc.transform.Find("HeroBox")?.gameObject;
             if (heroBoxObj != null) {
-                heroBoxObj.layer = originalHeroBoxLayer > 0 ? originalHeroBoxLayer : 17;
+                heroBoxObj.layer = (originalHeroBoxLayer > 0 && originalHeroBoxLayer != 11) ? originalHeroBoxLayer : 17;
             }
 
-            foreach (var r in HeroController.instance.GetComponentsInChildren<Renderer>(true)) {
-                if (r != null && r.gameObject.name != "LocalCocoonVisual") {
-                    r.enabled = originalEnabledRenderers.Contains(r);
+            // Restore ONLY the renderers that were originally active before cocooning (prevents dormant glow/aura/flash renderers from turning on)
+            if (originalEnabledRenderers.Count > 0) {
+                foreach (var r in originalEnabledRenderers) {
+                    if (r != null && r.gameObject.name != "LocalCocoonVisual") {
+                        r.enabled = true;
+                    }
+                }
+            } else {
+                // Safe fallback: enable root hero renderer(s) and nametag only
+                var rootRenderer = hc.GetComponent<Renderer>();
+                if (rootRenderer != null) rootRenderer.enabled = true;
+
+                var spriteAnim = hc.GetComponent<tk2dSpriteAnimator>() ?? hc.GetComponentInChildren<tk2dSpriteAnimator>();
+                if (spriteAnim != null && spriteAnim.TryGetComponent<Renderer>(out var animR)) {
+                    animR.enabled = true;
+                }
+
+                var username = hc.transform.Find("Username");
+                if (username != null) {
+                    foreach (var r in username.GetComponentsInChildren<Renderer>(true)) {
+                        if (r != null) r.enabled = true;
+                    }
                 }
             }
             originalEnabledRenderers.Clear();
 
-            if (HeroController.instance.TryGetComponent<Rigidbody2D>(out var rb)) {
+            if (hc.TryGetComponent<Rigidbody2D>(out var rb)) {
                 rb.bodyType = RigidbodyType2D.Dynamic;
             }
 
-            var mainCollider = HeroController.instance.GetComponent<Collider2D>();
+            // Re-enable primary colliders on HeroController and HeroBox
+            var mainCollider = hc.GetComponent<Collider2D>();
             if (mainCollider != null) mainCollider.enabled = true;
 
-            var heroBox = HeroController.instance.transform.Find("HeroBox")?.GetComponent<Collider2D>();
+            var heroBox = hc.transform.Find("HeroBox")?.GetComponent<Collider2D>();
             if (heroBox != null) heroBox.enabled = true;
 
-            HeroController.instance.cState.invulnerable = false;
-            HeroController.instance.cState.hazardDeath = false;
-            HeroController.instance.cState.hazardRespawning = false;
-            HeroController.instance.cState.recoiling = false;
-            HeroController.instance.cState.transitioning = false;
-            HeroController.instance.cState.onGround = true;
-            HeroController.instance.RegainControl();
+            // Reset damage mode to FULL_DAMAGE (0) via reflection
+            try {
+                var dmgModeField = typeof(HeroController).GetField("damageMode", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                if (dmgModeField != null) {
+                    dmgModeField.SetValue(hc, 0);
+                }
+            } catch { }
+
+            hc.cState.invulnerable = false;
+            hc.cState.hazardDeath = false;
+            hc.cState.hazardRespawning = false;
+            hc.cState.recoiling = false;
+            hc.cState.transitioning = false;
+            hc.cState.onGround = true;
+            hc.RegainControl();
 
             ResetHeroSpriteFlash();
 
             if (heal) {
-                HeroController.instance.playerData.health = 1;
+                hc.playerData.health = 1;
                 try {
                     EventRegister.SendEvent("HP CHANGED");
                     PlayMakerFSM.BroadcastEvent("HP CHANGED");
@@ -490,6 +600,8 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
 
         Instance?.DestroyLocalCocoonVisual();
     }
+
+
 
     public static void SetCocoonInputsEnabled(bool enabled) {
         if (InputHandler.Instance == null || InputHandler.Instance.inputActions == null) return;
@@ -680,13 +792,9 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
 
             ResetHeroSpriteFlash();
 
-            originalEnabledRenderers.Clear();
-            foreach (var r in hc.GetComponentsInChildren<Renderer>(true)) {
-                if (r != null && r.gameObject.name != "LocalCocoonVisual") {
-                    if (r.enabled) {
-                        originalEnabledRenderers.Add(r);
-                        r.enabled = false;
-                    }
+            foreach (var r in originalEnabledRenderers) {
+                if (r != null && r.gameObject.name != "LocalCocoonVisual" && !r.gameObject.name.Contains("Username") && !r.gameObject.name.Contains("Name")) {
+                    r.enabled = false;
                 }
             }
 
@@ -752,16 +860,21 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
         }
     }
 
+    private static readonly Dictionary<GameObject, List<Renderer>> RemotePlayerOriginalRenderers = new Dictionary<GameObject, List<Renderer>>();
+
     public void SpawnRemoteCocoon(GameObject remotePlayerGo, ushort ownerId) {
         DestroyRemoteCocoon(remotePlayerGo);
         var sprite = GetCocoonSprite();
         if (sprite == null) return;
 
-        foreach (var r in remotePlayerGo.GetComponentsInChildren<Renderer>(true)) {
-            if (r.gameObject.name != "RemoteCocoonVisual") {
+        var origList = new List<Renderer>();
+        foreach (var r in remotePlayerGo.GetComponentsInChildren<Renderer>(false)) {
+            if (r != null && r.enabled && r.gameObject.name != "RemoteCocoonVisual" && !r.gameObject.name.Contains("Username") && !r.gameObject.name.Contains("Name")) {
+                origList.Add(r);
                 r.enabled = false;
             }
         }
+        RemotePlayerOriginalRenderers[remotePlayerGo] = origList;
 
         var remoteCocoon = new GameObject("RemoteCocoonVisual");
         remoteCocoon.transform.SetParent(remotePlayerGo.transform);
@@ -787,10 +900,27 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
             UnityEngine.Object.Destroy(child.gameObject);
         }
 
-        foreach (var r in remotePlayerGo.GetComponentsInChildren<Renderer>(true)) {
-            r.enabled = true;
+        if (RemotePlayerOriginalRenderers.TryGetValue(remotePlayerGo, out var origList)) {
+            foreach (var r in origList) {
+                if (r != null) r.enabled = true;
+            }
+            RemotePlayerOriginalRenderers.Remove(remotePlayerGo);
+        } else {
+            var rootR = remotePlayerGo.GetComponent<Renderer>();
+            if (rootR != null) rootR.enabled = true;
+            var spriteAnim = remotePlayerGo.GetComponent<tk2dSpriteAnimator>() ?? remotePlayerGo.GetComponentInChildren<tk2dSpriteAnimator>();
+            if (spriteAnim != null && spriteAnim.TryGetComponent<Renderer>(out var animR)) {
+                animR.enabled = true;
+            }
+            var username = remotePlayerGo.transform.Find("Username");
+            if (username != null) {
+                foreach (var r in username.GetComponentsInChildren<Renderer>(true)) {
+                    if (r != null) r.enabled = true;
+                }
+            }
         }
     }
+
 
     public static bool AreAllPlayersCocooned() {
         if (Instance == null || !IsLocalPlayerCocooned) return false;
@@ -847,11 +977,11 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
         LastKnownActiveStates[packet.EnemyName] = packet.Active;
         LastKnownControllers[packet.EnemyName] = packet.ControllerId;
 
-        var ea = FindEnemyAvatar(packet.EnemyName, autoSpawn: true, spawnPos: pos);
+        var ea = FindEnemyAvatar(packet.EnemyName, autoSpawn: false);
         if (ea != null) {
-            if (ea.isBoss) {
+            if (ea.isBoss || ea.enemyName.Contains("_fs_") || ea.IsHazardOrSummonOrProjectile()) {
                 if (ea.isController || (ea.controllerId == LocalPlayerId && LocalPlayerId != ushort.MaxValue)) {
-                    // Maintain local boss controller authority!
+                    // Maintain local controller authority if we are the spawner!
                 } else if (ea.controllerId != packet.ControllerId) {
                     ea.SetTargetAndControllerLocal(packet.ControllerId, packet.ControllerId);
                 }
@@ -863,8 +993,12 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
                         ea.SetTargetAndControllerLocal(ea.TargetPlayerId, ea.TargetPlayerId);
                     }
                 } else if (ea.isController && LocalPlayerId != ushort.MaxValue && packet.ControllerId != LocalPlayerId) {
-                    if (packet.ControllerId < LocalPlayerId) {
-                        Debug.Log($"[EnemySync] Yielding FOV position control of '{packet.EnemyName}' to player {packet.ControllerId} (lower player ID)");
+                    float localDist = HeroController.instance != null ? Vector3.Distance(ea.transform.position, HeroController.instance.transform.position) : 999f;
+                    var remotePlayer = GetPlayer(packet.ControllerId);
+                    float remoteDist = (remotePlayer != null && remotePlayer.PlayerObject != null) ? Vector3.Distance(ea.transform.position, remotePlayer.PlayerObject.transform.position) : 999f;
+
+                    if (remoteDist < localDist - 5.0f) {
+                        Debug.Log($"[EnemySync] Yielding FOV position control of '{packet.EnemyName}' to closer player {packet.ControllerId}");
                         ea.SetTargetAndControllerLocal(ushort.MaxValue, packet.ControllerId);
                     }
                 } else if (!ea.isController && ea.controllerId != packet.ControllerId) {
@@ -884,6 +1018,9 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
                 if (ea.gameObject.activeSelf != packet.Active) {
                     ea.gameObject.SetActive(packet.Active);
                 }
+                if (!packet.Active && packet.EnemyName.Contains("_fs_")) {
+                    UnityEngine.Object.Destroy(ea.gameObject, 0.5f);
+                }
             }
         }
     }
@@ -891,7 +1028,7 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
     private void HandleEnemyAnimation(EnemyAnimationPacket packet) {
         var ea = FindEnemyAvatar(packet.EnemyName);
         if (ea != null && !ea.isController) {
-            if (ea.isBoss) {
+            if (ea.isBoss || ea.IsHazardOrSummonOrProjectile()) {
                 if (HeroController.instance != null && HeroController.instance.cState.dead) return;
                 if (ea.spawnDelayTimer > 0f) return;
             } else {
@@ -902,8 +1039,8 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
                 }
             }
 
-            var animator = ea.GetComponent<tk2dSpriteAnimator>();
-            if (animator != null) {
+            var animator = ea.GetComponent<tk2dSpriteAnimator>() ?? ea.GetComponentInChildren<tk2dSpriteAnimator>(true);
+            if (animator != null && animator.Library != null) {
                 var clip = animator.Library.GetClipByName(packet.ClipName);
                 if (clip != null) {
                     animator.Play(clip);
@@ -948,7 +1085,8 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
             if (!ea.isBoss && !ea.IsHazardOrSummonOrProjectile()) {
                 if (ea.TargetPlayerId == LocalPlayerId && LocalPlayerId != ushort.MaxValue && packet.TargetPlayerId != LocalPlayerId) {
                     if (HeroController.instance != null && !ea.IsPlayerDeadOrCocooned(HeroController.instance.gameObject)) {
-                        if (packet.ControllerId != LocalPlayerId) {
+                        if (packet.ControllerId != LocalPlayerId && (UnityEngine.Time.time - ea.lastTargetConfirmTime > 2.0f)) {
+                            ea.lastTargetConfirmTime = UnityEngine.Time.time;
                             var confirmPacket = new EnemyTargetPacket {
                                 EnemyName = packet.EnemyName,
                                 TargetPlayerId = LocalPlayerId,
@@ -969,70 +1107,18 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
     }
 
     private void HandleEnemyFsmState(EnemyFsmStatePacket packet) {
-        if (string.IsNullOrEmpty(packet.EnemyName) || DeadEnemies.Contains(packet.EnemyName)) return;
+        if (string.IsNullOrEmpty(packet.EnemyName) || string.IsNullOrEmpty(packet.FsmName) || DeadEnemies.Contains(packet.EnemyName)) return;
+
         var ea = FindEnemyAvatar(packet.EnemyName);
         if (ea != null) {
             if (ea.isBoss) {
                 if (HeroController.instance != null && HeroController.instance.cState.dead) return;
-                if (ea.spawnDelayTimer > 0f) return;
-                if (ea.isController && !packet.FsmName.StartsWith("scene:")) return;
+                ea.spawnDelayTimer = 0f;
+                ea.hasStartedMovingNatively = true;
+                if (ea.isController) return;
             }
             Vector2 pos = new Vector2(packet.Position.X, packet.Position.Y);
             ea.SetFsmState(packet.FsmName, packet.StateName, pos, packet.ScaleX);
-        } else {
-            GameObject? targetObj = GameObject.Find(packet.EnemyName);
-            if (targetObj == null && packet.FsmName.StartsWith("scene:")) {
-                string scenePath = packet.FsmName.Substring(6);
-                int colonIdx = scenePath.LastIndexOf(':');
-                if (colonIdx > 0) {
-                    scenePath = scenePath.Substring(0, colonIdx);
-                }
-                targetObj = BossSyncManager.FindGameObjectByScenePath(scenePath);
-            }
-            if (targetObj != null) {
-                if (packet.Position != null) {
-                    targetObj.transform.position = new Vector3(packet.Position.X, packet.Position.Y, targetObj.transform.position.z);
-                    if (targetObj.TryGetComponent<Rigidbody2D>(out var rb)) {
-                        rb.position = new Vector2(packet.Position.X, packet.Position.Y);
-                    }
-
-                }
-                if (packet.ScaleX != 0f) {
-                    var ls = targetObj.transform.localScale;
-                    targetObj.transform.localScale = new Vector3(packet.ScaleX, ls.y, ls.z);
-                }
-
-                string fsmNameOnly = packet.FsmName;
-                if (fsmNameOnly.StartsWith("scene:")) {
-                    int colonIdx = fsmNameOnly.LastIndexOf(':');
-                    if (colonIdx > 0) {
-                        fsmNameOnly = fsmNameOnly.Substring(colonIdx + 1);
-                    }
-                }
-                foreach (var fsm in targetObj.GetComponents<PlayMakerFSM>()) {
-                    if (fsm != null && (fsm.FsmName == fsmNameOnly || fsmNameOnly.Contains(fsm.FsmName))) {
-                        Patch_FsmEnterState.IsRemoteExecuting = true;
-                        try {
-                            fsm.SetState(packet.StateName);
-                        } catch (Exception ex) {
-                            Debug.LogWarning($"[EnemySync] Ignored error forcing scene FSM '{fsmNameOnly}' to state '{packet.StateName}': {ex.Message}");
-                        } finally {
-                            Patch_FsmEnterState.IsRemoteExecuting = false;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private void HandleEnemyChildStates(EnemyChildStatesPacket packet) {
-        var ea = FindEnemyAvatar(packet.EnemyName);
-        if (ea != null && !ea.isController) {
-            if (ea.isBoss) {
-                if (HeroController.instance != null && HeroController.instance.cState.dead) return;
-                if (ea.spawnDelayTimer > 0f) return;
-            }
-            ea.ApplyChildActiveStates(packet.InactiveChildren);
         }
     }
 
@@ -1042,14 +1128,12 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
             if (ea.isBoss && ea.spawnDelayTimer > 0f) return;
             var go = ea.gameObject;
 
-            Patches.HealthPatches.IsApplyingRemoteDamage = true;
-            try {
-                if (ea.isController) {
-                    if (go.TryGetComponent<EnemyHitHandler>(out var hitHandler)) {
-                        hitHandler.DoNotSend = true;
-                    }
-
-                    var hit = new HitInstance {
+            if (ea.isController) {
+                // --- Controller: Apply damage via native HealthManager with suppression flag ---
+                // This ensures PlayMaker FSM phase transitions and death events fire natively while preventing double-broadcast loops.
+                var hm = go.GetComponent<HealthManager>();
+                if (hm != null) {
+                    var visualHit = new HitInstance {
                         Source = go,
                         DamageDealt = packet.DamageDealt,
                         Direction = packet.Direction,
@@ -1062,34 +1146,54 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
                         CanWeakHit = packet.CanWeakHit,
                         DamageScalingLevel = packet.DamageScalingLevel,
                         SpecialType = (SpecialTypes)packet.SpecialType,
-                        IsHeroDamage = true
+                        IsHeroDamage = false
                     };
 
-                    var hm = go.GetComponent<HealthManager>();
-                    if (hm != null) {
-                        hm.TakeDamage(hit);
-                    } else {
-                        go.SendMessage("Hit", hit, SendMessageOptions.DontRequireReceiver);
+                    if (go.TryGetComponent<EnemyHitHandler>(out var hitHandler)) {
+                        hitHandler.SuppressNextHpSync = true;
                     }
 
-                    // Permanent target retention: Controller receiving damage from another player does NOT transfer control to attacker
-                } else {
+                    HealthPatches.IsApplyingRemoteDamage = true;
                     try {
-                        var hitEffects = go.GetComponent<EnemyHitEffectsRegular>();
-                        if (hitEffects != null) {
-                            var visualHit = new HitInstance {
-                                Source = go,
-                                DamageDealt = 0,
-                                Direction = packet.Direction,
-                                AttackType = (AttackTypes)packet.AttackType,
-                                IsHeroDamage = true
-                            };
-                            hitEffects.ReceiveHitEffect(visualHit);
-                        }
+                        hm.TakeDamage(visualHit);
                     } catch { }
+                    finally {
+                        HealthPatches.IsApplyingRemoteDamage = false;
+                    }
+
+                    var hpPacket = new EnemyHpPacket {
+                        EnemyName = !string.IsNullOrEmpty(ea.enemyName) ? ea.enemyName : go.name,
+                        Hp = hm.hp
+                    };
+                    SendPacket(EnemySyncPacketId.EnemyHp, hpPacket);
                 }
-            } finally {
-                Patches.HealthPatches.IsApplyingRemoteDamage = false;
+            } else {
+                // --- Puppet: Only apply visual effects ---
+                // Do NOT call hm.TakeDamage() or go.SendMessage("Hit") on puppets.
+                // HP is updated authoritatively by the controller via EnemyHpPacket.
+                try {
+                    var hitEffects = go.GetComponent<EnemyHitEffectsRegular>();
+                    if (hitEffects != null) {
+                        var visualHit = new HitInstance {
+                            Source = go,
+                            DamageDealt = 0,
+                            Direction = packet.Direction,
+                            AttackType = (AttackTypes)packet.AttackType,
+                            IsHeroDamage = true
+                        };
+                        hitEffects.ReceiveHitEffect(visualHit);
+                    }
+                    var spriteFlash = go.GetComponent<SpriteFlash>() ?? go.GetComponentInChildren<SpriteFlash>(true);
+                    if (spriteFlash != null) {
+                        var flashMethod = spriteFlash.GetType().GetMethod("flashWhiteQuick", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance) ??
+                                          spriteFlash.GetType().GetMethod("flashArmoured", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                        if (flashMethod != null) {
+                            flashMethod.Invoke(spriteFlash, null);
+                        } else {
+                            spriteFlash.flashInfected();
+                        }
+                    }
+                } catch { }
             }
         }
     }
@@ -1116,10 +1220,12 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
 
         var ea = FindEnemyAvatar(packet.EnemyName);
         if (ea == null) {
-            string cleanName = GetPrefabNameFromName(packet.EnemyName);
+            string normTarget = BossSyncManager.NormalizePath(packet.EnemyName);
             foreach (var hmInScene in UnityEngine.Object.FindObjectsByType<HealthManager>(FindObjectsSortMode.None)) {
-                if (hmInScene != null && hmInScene.gameObject != null) {
-                    if (hmInScene.gameObject.name == packet.EnemyName || GetPrefabNameFromName(hmInScene.gameObject.name) == cleanName || hmInScene.gameObject.name == cleanName) {
+                if (hmInScene != null && hmInScene.gameObject != null && hmInScene.gameObject.activeInHierarchy) {
+                    string scenePath = BossSyncManager.GetFullScenePath(hmInScene.transform);
+                    string normScenePath = BossSyncManager.NormalizePath(scenePath);
+                    if (hmInScene.gameObject.name == packet.EnemyName || scenePath == packet.EnemyName || (!string.IsNullOrEmpty(normTarget) && normScenePath == normTarget)) {
                         ea = hmInScene.gameObject.GetComponent<EnemyAvatar>() ?? hmInScene.gameObject.AddComponent<EnemyAvatar>();
                         ea.enemyName = packet.EnemyName;
                         break;
@@ -1128,10 +1234,15 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
             }
         }
 
-        bool isBoss = (ea != null && ea.isBoss);
-        bool isBossOrHazardOrSummon = isBoss || (ea != null && ea.IsHazardOrSummonOrProjectile()) || packet.EnemyName.Contains("Summon") || packet.EnemyName.Contains("Stalactite") || packet.EnemyName.Contains("_fs_");
+        if (ea != null && !ea.gameObject.activeInHierarchy) {
+            Debug.Log($"[EnemySync] Ignored Die update for '{packet.EnemyName}' because matching scene object is inactive (dormant / future wave enemy).");
+            return;
+        }
 
-        if (!isBossOrHazardOrSummon) {
+        bool isBossOrHazardOrSummon = (ea != null && (ea.isBoss || ea.IsHazardOrSummonOrProjectile())) || packet.EnemyName.Contains("_fs_");
+        bool isBattleEnemy = packet.EnemyName.StartsWith("scene:") || (ea != null && (ea.enemyName.StartsWith("scene:") || ea.enemyName.ToLower().Contains("battle") || ea.enemyName.ToLower().Contains("wave")));
+
+        if (!isBossOrHazardOrSummon && !isBattleEnemy) {
             DeadEnemies.Add(packet.EnemyName);
             var activeSceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
             if (!string.IsNullOrEmpty(activeSceneName)) {
@@ -1144,14 +1255,37 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
         }
 
         if (ea != null && !ea.isController) {
-            ea.noRespondCounter = -1f;
-            ea.ReEnableFSMs(restoreLastState: false);
-            var hm = ea.GetComponent<HealthManager>();
-            if (hm != null) {
-                hm.hp = 0;
-                hm.Die(0f, AttackTypes.Generic, NailElements.None, null, true, 0f, false, false);
-            } else {
-                ea.gameObject.SetActive(false);
+            IsApplyingRemoteDeath = true;
+            try {
+                ea.noRespondCounter = -1f;
+                ea.ReEnableFSMs(restoreLastState: false);
+                var hm = ea.GetComponent<HealthManager>();
+                if (hm != null) {
+                    hm.hp = 0;
+                    float? dir = packet.AttackDirection != 0f ? packet.AttackDirection : (float?)null;
+                    AttackTypes atkType = (packet.AttackType >= 0 && packet.AttackType <= 10) ? (AttackTypes)packet.AttackType : AttackTypes.Generic;
+                    try {
+                        hm.Die(dir, atkType, NailElements.None, null, true, 1f, false, false);
+                    } catch (Exception ex) {
+                        Debug.LogWarning($"[EnemySync] Exception in remote hm.Die for '{packet.EnemyName}': {ex.Message}");
+                    }
+
+                    if (packet.HasCorpseSnapshot) {
+                        var rb = ea.GetComponent<Rigidbody2D>() ?? ea.GetComponentInChildren<Rigidbody2D>();
+                        if (rb != null) {
+                            rb.simulated = true;
+                            rb.bodyType = RigidbodyType2D.Kinematic; // allow initial snap then dynamic
+                            rb.position = new Vector2(packet.CorpsePosition.X, packet.CorpsePosition.Y);
+                            rb.rotation = packet.CorpseRotation;
+                            rb.bodyType = RigidbodyType2D.Dynamic;
+                            rb.linearVelocity = new Vector2(packet.CorpseVelocity.X, packet.CorpseVelocity.Y);
+                        }
+                    }
+                } else {
+                    ea.gameObject.SetActive(false);
+                }
+            } finally {
+                IsApplyingRemoteDeath = false;
             }
         }
     }
@@ -1170,30 +1304,27 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
             }
         }
 
-        // First, check if a matching enemy already exists natively (spawned by the boss FSM on our side)
-        var existingEa = FindEnemyAvatar(packet.PrefabName);
-        if (existingEa == null) {
-            existingEa = FindEnemyAvatar(packet.UniqueName);
-        }
-
-        if (existingEa != null) {
-            if (!string.IsNullOrEmpty(packet.UniqueName) && existingEa.enemyName != packet.UniqueName) {
-                existingEa.enemyName = packet.UniqueName;
-                existingEa.gameObject.name = packet.UniqueName;
-            }
-            if (spawnerId != ushort.MaxValue) {
-                existingEa.SetTargetAndControllerLocal(spawnerId, spawnerId);
-                existingEa.ReEnableFSMs();
-                Debug.Log($"[EnemySync] Matched existing native minion '{existingEa.enemyName}' to spawner player {spawnerId}");
-            }
+        // 1. First check if an avatar with this EXACT UniqueName already exists (e.g. updating an active clone)
+        var existingEa = FindEnemyAvatar(packet.UniqueName, excludeBosses: true);
+        if (existingEa != null && !existingEa.isBoss) {
             Vector3 pos = new Vector3(packet.Position.X, packet.Position.Y, existingEa.transform.position.z);
             existingEa.targetPosition = pos;
             existingEa.transform.position = pos;
+            existingEa.transform.rotation = Quaternion.Euler(new Vector3(packet.Rotation.X, packet.Rotation.Y, packet.Rotation.Z));
+            var ls = existingEa.transform.localScale;
+            existingEa.transform.localScale = new Vector3(packet.ScaleX, ls.y, ls.z);
             existingEa.gameObject.SetActive(true);
             if (existingEa.TryGetComponent<Rigidbody2D>(out var existingRb)) {
                 existingRb.position = pos;
                 if (packet.Velocity != null) {
                     existingRb.linearVelocity = new Vector2(packet.Velocity.X, packet.Velocity.Y);
+                }
+            }
+            if (!string.IsNullOrEmpty(packet.ClipName)) {
+                var anim = existingEa.GetComponent<tk2dSpriteAnimator>() ?? existingEa.GetComponentInChildren<tk2dSpriteAnimator>(true);
+                if (anim != null) {
+                    var clip = anim.Library != null ? anim.Library.GetClipByName(packet.ClipName) : null;
+                    if (clip != null) anim.Play(clip); else anim.Play(packet.ClipName);
                 }
             }
             return;
@@ -1206,7 +1337,14 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
             LastKnownTargets[packet.UniqueName] = spawnerId;
         }
 
+        // 2. New spawn: find prefab template (from FindPrefab or any existing scene instance)
         var prefab = FindPrefab(packet.PrefabName);
+        if (prefab == null) {
+            var templateEa = FindEnemyAvatar(packet.PrefabName, excludeBosses: true);
+            if (templateEa != null) {
+                prefab = templateEa.gameObject;
+            }
+        }
         if (prefab != null) {
             Vector3 spawnPos = new Vector3(packet.Position.X, packet.Position.Y, 0f);
             Quaternion rot = Quaternion.Euler(new Vector3(packet.Rotation.X, packet.Rotation.Y, packet.Rotation.Z));
@@ -1225,6 +1363,8 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
                 }
             }
             proj.name = packet.UniqueName;
+            var projLs = proj.transform.localScale;
+            proj.transform.localScale = new Vector3(packet.ScaleX, projLs.y, projLs.z);
 
             proj.SetActive(true);
             foreach (var tr in proj.GetComponentsInChildren<Transform>(true)) {
@@ -1237,7 +1377,6 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
             var rb = proj.GetComponent<Rigidbody2D>();
             if (rb != null) {
                 if (packet.Velocity != null && (packet.Velocity.X != 0f || packet.Velocity.Y != 0f)) {
-                    // Keep Dynamic with velocity so the summon moves naturally until position sync takes over
                     rb.linearVelocity = new Vector2(packet.Velocity.X, packet.Velocity.Y);
                 } else {
                     rb.bodyType = RigidbodyType2D.Kinematic;
@@ -1249,8 +1388,22 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
             ea.controllerId = spawnerId;
             ea.TargetPlayerId = spawnerId;
             ea.isController = (spawnerId != ushort.MaxValue && spawnerId == LocalPlayerId);
+            ea.isBoss = false; // Synced clones/projectiles are NEVER main scene bosses!
             ea.targetPosition = spawnPos;
             ea.transform.position = spawnPos;
+            ea.targetActive = true; // Ensure spawned telegraphs & hazards are ACTIVE immediately on puppet screens!
+            ea.hasStartedMovingNatively = true;
+            proj.SetActive(true);
+
+            if (!ea.isController) {
+                // On puppet clients, disable direct DamageHero on spawned clones so ghost/cloned triggers don't deal duplicate damage!
+                foreach (var dh in proj.GetComponentsInChildren<DamageHero>(true)) {
+                    if (dh != null) dh.enabled = false;
+                }
+                foreach (var col in proj.GetComponentsInChildren<Collider2D>(true)) {
+                    if (col != null && col.isTrigger) col.enabled = false;
+                }
+            }
 
             if (proj.GetComponentInChildren<HealthManager>(true) != null) {
                 if (proj.GetComponent<EnemyHitHandler>() == null) proj.AddComponent<EnemyHitHandler>();
@@ -1260,15 +1413,35 @@ public class ClientAddon : SSMP.Api.Client.ClientAddon {
 
             foreach (var fsm in proj.GetComponentsInChildren<PlayMakerFSM>(true)) {
                 if (fsm != null && fsm.Fsm != null) {
-                    fsm.enabled = true;
-                    try {
-                        fsm.Fsm.Start();
-                    } catch { }
+                    if (ea.isController) {
+                        fsm.enabled = true;
+                        try {
+                            fsm.Fsm.Start();
+                        } catch { }
+                    } else {
+                        // On puppets, disable native combat/collision FSMs so the projectile doesn't explode prematurely on spawner
+                        fsm.enabled = false;
+                    }
                 }
             }
 
-            ea.ReEnableFSMs();
-            Debug.Log($"[EnemySync] Instantiated summon/projectile '{packet.UniqueName}' from prefab '{packet.PrefabName}' at {spawnPos}");
+            if (!string.IsNullOrEmpty(packet.ClipName)) {
+                var anim = proj.GetComponent<tk2dSpriteAnimator>() ?? proj.GetComponentInChildren<tk2dSpriteAnimator>(true);
+                if (anim != null) {
+                    var clip = anim.Library != null ? anim.Library.GetClipByName(packet.ClipName) : null;
+                    if (clip != null) anim.Play(clip); else anim.Play(packet.ClipName);
+                }
+            }
+
+            if (ea.isController) {
+                ea.ReEnableFSMs();
+            }
+            if (!ea.isController && packet.UniqueName.Contains("_fs_")) {
+                UnityEngine.Object.Destroy(proj, 12f);
+            }
+            Debug.Log($"[EnemySync] Instantiated summon/projectile '{packet.UniqueName}' from prefab '{packet.PrefabName}' at {spawnPos} (ScaleX: {packet.ScaleX}, Clip: '{packet.ClipName}')");
         }
     }
+
 }
+

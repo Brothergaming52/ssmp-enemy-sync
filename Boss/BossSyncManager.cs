@@ -76,6 +76,20 @@ public static class BossSyncManager {
         }
         return path;
     }
+
+    public static string NormalizePath(string path) {
+        if (string.IsNullOrEmpty(path)) return "";
+        string p = path.Trim();
+        if (p.StartsWith("scene:")) p = p.Substring(6);
+        string[] parts = p.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+        var filteredParts = new System.Collections.Generic.List<string>();
+        foreach (var part in parts) {
+            string lower = part.ToLower();
+            if (lower.Contains("scenemanager") || lower == "_scenemanager" || lower == "scene manager") continue;
+            filteredParts.Add(part);
+        }
+        return string.Join("/", filteredParts);
+    }
 }
 
 internal static class SpawnerBossResolver {
@@ -85,12 +99,13 @@ internal static class SpawnerBossResolver {
         Transform t = go.transform;
         while (t != null) {
             string name = t.name;
-            if (name.Contains("Camera") || name.Contains("Hud") || name.Contains("Title") || name.Contains("UI") || name.Contains("Menu")) return true;
-            if (name.Contains("Audio") || name.Contains("Music") || name.Contains("Sound") || name.Contains("Dripper") || name.Contains("Voice") || name.Contains("Jingle")) return true;
-            if (name.Contains("GlobalPool") || name.Contains("Clone") || name.Contains("Impact") || name.Contains("Effect") || name.Contains("Particle") || name.Contains("Roar Wave Emitter")) return true;
-            if (name.Contains("Hero") || name.Contains("Player") || name.Contains("Knight")) return true;
-            if (name.Contains("RestBench") || name.Contains("Bench") || name.Contains("Door") || name.Contains("Transition") || name.Contains("Save")) return true;
-            if (name.Contains("Re-Encounter") || name.Contains("Scene Manager")) return true;
+            string lower = name.ToLower();
+            if (lower.Contains("camera") || lower.Contains("hud") || lower.Contains("title") || lower.Contains("ui") || lower.Contains("menu") || lower.Contains("canvas") || lower.Contains("screen") || lower.Contains("fader") || lower.Contains("fade") || lower.Contains("overlay") || lower.Contains("transition")) return true;
+            if (lower.Contains("audio") || lower.Contains("music") || lower.Contains("sound") || lower.Contains("voice") || lower.Contains("jingle")) return true;
+            if (lower.Contains("globalpool") || lower.Contains("impact") || lower.Contains("effect") || lower.Contains("particle") || lower.Contains("roar wave emitter")) return true;
+            if (lower.Contains("hero") || lower.Contains("player") || lower.Contains("knight")) return true;
+            if (lower.Contains("restbench") || lower.Contains("bench") || lower.Contains("door") || lower.Contains("transition") || lower.Contains("save")) return true;
+            if (lower.Contains("re-encounter") || lower.Contains("scenemanager") || lower.Contains("scene manager")) return true;
             t = t.parent;
         }
 
@@ -100,19 +115,26 @@ internal static class SpawnerBossResolver {
     public static EnemyAvatar? Resolve(GameObject? fsmOwner) {
         if (fsmOwner == null) return null;
 
-        // 1. Direct hierarchy check — works for FSMs on boss children or any object with its own EnemyAvatar
+        // Direct hierarchy check — works for FSMs on boss children or any object with its own EnemyAvatar
         var ea = fsmOwner.GetComponentInParent<EnemyAvatar>();
         if (ea != null) return ea;
 
-        // 2. Skip if this FSM belongs to the hero or a remote player
+        // Skip if this FSM belongs to the hero or a remote player
         if (fsmOwner.GetComponentInParent<HeroController>() != null) return null;
         if (PatchUtil.IsPlayerObject(fsmOwner)) return null;
 
-        // 3. Filter out system FSMs
+        // Filter out system FSMs (UI, faders, cameras, audio, particles)
         if (IsGarbageFsm(fsmOwner)) return null;
 
-        // 4. Fallback — active boss / hazard spawner during an active boss fight
-        return ClientAddon.Instance?.GetActiveBoss();
+        // Active Boss override check: map to activeBoss ONLY if fsmOwner is actually in boss hierarchy
+        var activeBoss = BossSyncManager.GetActiveBoss();
+        if (activeBoss != null && activeBoss.gameObject != null) {
+            if (fsmOwner.transform.IsChildOf(activeBoss.gameObject.transform)) {
+                return activeBoss;
+            }
+        }
+
+        return null;
     }
 }
 
@@ -131,20 +153,16 @@ internal static class Patch_BossSpawner_Helper {
     public static bool IsNonControllerSpawn(GameObject? prefab) {
         if (prefab == null) return false;
 
-        // During remote FSM execution (puppet replaying controller states), always block pool spawns
-        if (Patch_FsmEnterState.IsRemoteExecuting) return true;
-
-        // Check if we're in an active puppet boss context
+        // Only block spawns when actively inside a boss spawner action
         EnemyAvatar? bossContext = ActiveBossSpawner;
-        if (bossContext == null) {
-            bossContext = BossSyncManager.GetActiveBoss();
-        }
         if (bossContext == null) return false;
         if (!IsPuppetBossActiveAndClaimed(bossContext)) return false;
 
-        // Puppet boss is active and claimed — block all spawns that could be 
-        // enemies, hazards, or anything with gameplay impact.
-        // Only allow pure visual/audio effects through.
+        // During remote FSM execution (puppet replaying controller states), block pool spawns from boss
+        if (Patch_FsmEnterState.IsRemoteExecuting) return true;
+
+        // Puppet boss is active and claimed — block boss gameplay spawns (minions, hazards)
+        // Allow pure visual/audio effects, silk chunks, and hit particles through
         string prefabNameLower = prefab.name.ToLower();
         bool isPureVisualEffect = prefabNameLower.Contains("particle") || 
                                    prefabNameLower.Contains("effect") ||
@@ -156,21 +174,73 @@ internal static class Patch_BossSpawner_Helper {
                                    prefabNameLower.Contains("spark") ||
                                    prefabNameLower.Contains("spatter") || 
                                    prefabNameLower.Contains("slash") ||
+                                   prefabNameLower.Contains("silk") ||
+                                   prefabNameLower.Contains("chunk") ||
+                                   prefabNameLower.Contains("soul") ||
+                                   prefabNameLower.Contains("mp") ||
+                                   prefabNameLower.Contains("orb") ||
+                                   prefabNameLower.Contains("hit") ||
+                                   prefabNameLower.Contains("blood") ||
+                                   prefabNameLower.Contains("damage") ||
                                    prefabNameLower.Contains("shatter");
 
-        // Pure visual effects are safe to spawn natively on puppet
         if (isPureVisualEffect) return false;
-
-        // Everything else gets blocked — the controller will send 
-        // SpawnProjectilePackets for anything gameplay-relevant
         return true;
     }
 
     public static void OnSpawned(GameObject spawned) {
         if (spawned == null) return;
-        if (ActiveBossSpawner != null && ActiveBossSpawner.isController) {
-            UnityEngine.Debug.Log($"[EnemySync] Intercepted ObjectPool spawned object '{spawned.name}' under boss spawner '{ActiveBossSpawner.enemyName}'. Sending SpawnProjectilePacket.");
-            ActiveBossSpawner.OnProjectileSpawned(spawned);
+
+        // 0. Never re-intercept objects that are already synced, registered, or have an avatar
+        if (spawned.name.Contains("_fs_") || spawned.GetComponent<EnemyAvatar>() != null) {
+            return;
+        }
+
+        string nameLower = spawned.name.ToLower();
+
+        // 1. Exclude non-visual triggers, alert ranges, detector colliders, and state helpers
+        if (nameLower.Contains("alert") || nameLower.Contains("range") || nameLower.Contains("trigger") ||
+            nameLower.Contains("detector") || nameLower.Contains("bounds") || nameLower.Contains("helper") ||
+            nameLower.Contains("check") || nameLower.Contains("state") || nameLower.Contains("controller")) {
+            return;
+        }
+
+        // 2. Exclude debris, break effects, currency, particles, and pure visual effects
+        if (nameLower.Contains("break") || nameLower.Contains("debris") || nameLower.Contains("currency") ||
+            nameLower.Contains("dust") || nameLower.Contains("particle") || nameLower.Contains("spatter") ||
+            nameLower.Contains("impact") || nameLower.Contains("smoke") || nameLower.Contains("puff") ||
+            nameLower.Contains("spark") || nameLower.Contains("shatter")) {
+            return;
+        }
+
+        // 3. Skip background or ambient decorative objects (dragonfly, ambient flies, decor, particles)
+        if (EnemyAvatar.IsBackgroundOrAmbientObject(spawned)) return;
+
+        // 4. If not a damage hazard or telegraph indicator, skip unless inside an active boss spawner context
+        if (!EnemyAvatar.IsHazardOrDamageOrTelegraph(spawned) && ActiveBossSpawner == null) {
+            return;
+        }
+
+        EnemyAvatar? spawnerAvatar = ActiveBossSpawner;
+        if (spawnerAvatar == null) {
+            spawnerAvatar = BossSyncManager.GetActiveBoss();
+        }
+
+        if (spawnerAvatar != null && spawnerAvatar.isController) {
+            UnityEngine.Debug.Log($"[EnemySync] Intercepted spawned hazard/projectile object '{spawned.name}' under spawner '{spawnerAvatar.enemyName}'. Broadcasting SpawnProjectilePacket.");
+            spawnerAvatar.OnProjectileSpawned(spawned);
+        } else if (ActiveBossSpawner != null && ClientAddon.Instance != null && ClientAddon.Instance.IsSceneOwner) {
+            ushort localId = ClientAddon.Instance.LocalPlayerId;
+            if (localId != ushort.MaxValue) {
+                var ea = spawned.AddComponent<EnemyAvatar>();
+                ea.enemyName = spawned.name;
+                ea.isController = true;
+                ea.controllerId = localId;
+                ea.TargetPlayerId = localId;
+                ea.OnProjectileSpawned(spawned);
+            }
         }
     }
 }
+
+

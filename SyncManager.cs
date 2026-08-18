@@ -109,11 +109,224 @@ public class SyncManager : MonoBehaviour {
                 }
                 if (hm.gameObject.GetComponent<EnemyAvatar>() == null) {
                     var ea = hm.gameObject.AddComponent<EnemyAvatar>();
-                    ea.enemyName = hm.gameObject.name;
+                    string pathName = hm.gameObject.name.Contains("_fs_") || hm.gameObject.name.StartsWith("scene:")
+                        ? hm.gameObject.name
+                        : Boss.BossSyncManager.GetFullScenePath(hm.transform);
+                    ea.enemyName = pathName;
+                }
+            }
+        }
+
+        ScanAndSyncSceneHazards();
+        CheckAndRestoreMissingEnemies();
+        UpdateBossTargetUsernameTags();
+    }
+
+    private float hazardScanTimer = 0f;
+    private void ScanAndSyncSceneHazards() {
+        hazardScanTimer += Time.deltaTime;
+        if (hazardScanTimer < 1.0f) return;
+        hazardScanTimer = 0f;
+
+        if (ClientAddon.Instance == null || !ClientAddon.Instance.IsSceneOwner) return;
+
+        var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+        if (!scene.IsValid()) return;
+
+        foreach (var root in scene.GetRootGameObjects()) {
+            if (root == null || !root.activeInHierarchy) continue;
+            foreach (var tr in root.GetComponentsInChildren<Transform>(true)) {
+                if (tr == null || tr.gameObject == null) continue;
+                var go = tr.gameObject;
+
+                // ONLY auto-attach EnemyAvatar to standalone scene hazard root objects (spikes, saws, stalactites)
+                if (go.GetComponent<DamageHero>() != null) {
+                    if (EnemyAvatar.IsBackgroundOrAmbientObject(go)) continue;
+
+                    // If this object is a child of an enemy or health manager (e.g. Stab Hit, Slash Hit, attack range), SKIP IT!
+                    if (go.transform.parent != null && (go.GetComponentInParent<HealthManager>() != null || go.transform.parent.GetComponentInParent<EnemyAvatar>() != null)) {
+                        continue;
+                    }
+
+                    string gName = go.name.ToLower();
+                    if (gName.Contains("hit") || gName.Contains("stab") || gName.Contains("slash") ||
+                        gName.Contains("attack") || gName.Contains("bite") || gName.Contains("punch") ||
+                        gName.Contains("range") || gName.Contains("detector") || gName.Contains("trigger") ||
+                        gName.Contains("alert") || gName.Contains("helper") || gName.Contains("parry") ||
+                        gName.Contains("patrol") || gName.Contains("turn") || gName.Contains("sight")) {
+                        continue;
+                    }
+
+                    if (go.GetComponent<EnemyAvatar>() == null) {
+                        var ea = go.AddComponent<EnemyAvatar>();
+                        ea.enemyName = go.name;
+                        ea.controllerId = ClientAddon.Instance.LocalPlayerId;
+                        ea.TargetPlayerId = ClientAddon.Instance.LocalPlayerId;
+                        ea.isController = true;
+                    }
                 }
             }
         }
     }
+
+
+    private float restorationTimer = 0f;
+
+    private void CheckAndRestoreMissingEnemies() {
+        restorationTimer += Time.deltaTime;
+        if (restorationTimer < 3.0f) return;
+        restorationTimer = 0f;
+
+        if (ClientAddon.Instance == null) return;
+
+        var activeSceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+
+        foreach (var kvp in ClientAddon.Instance.LastKnownPositions) {
+            string enemyName = kvp.Key;
+            Vector3 pos = kvp.Value;
+
+            // Never auto-spawn projectiles or ephemeral spawns in background check!
+            if (enemyName.Contains("_fs_")) continue;
+
+            // Skip if enemy is confirmed dead by Scene Owner
+            if (ClientAddon.DeadEnemies.Contains(enemyName)) continue;
+            if (!string.IsNullOrEmpty(activeSceneName) && ClientAddon.SceneDeadEnemies.TryGetValue(activeSceneName, out var deadSet) && deadSet.Contains(enemyName)) continue;
+
+            string lowerName = enemyName.ToLower();
+            if (lowerName.Contains("fader") || lowerName.Contains("fade") || lowerName.Contains("canvas") || lowerName.Contains("hud") || lowerName.Contains("camera")) continue;
+
+            // Strict Anti-Duplication check: Check if enemy already exists in ActiveAvatars or scene
+            var ea = ClientAddon.Instance.FindEnemyAvatar(enemyName, autoSpawn: false);
+            if (ea != null) {
+                if (ea.gameObject != null && !ea.gameObject.activeSelf) {
+                    // Enemy was disabled locally but is alive according to network state — restore it!
+                    Debug.Log($"[EnemySync] Background routine restored missing enemy '{enemyName}'");
+                    ea.gameObject.SetActive(true);
+                    ea.ReEnableFSMs();
+                }
+            }
+        }
+    }
+
+
+    private static readonly System.Collections.Generic.Dictionary<Component, Color> OriginalTextColors = new System.Collections.Generic.Dictionary<Component, Color>();
+
+    private void UpdateBossTargetUsernameTags() {
+        if (ClientAddon.Instance == null || ClientAddon.Instance.Api == null || !ClientAddon.Instance.Api.NetClient.IsConnected) return;
+
+        var activeBoss = Boss.BossSyncManager.GetActiveBoss();
+
+        // ONLY activate red username indicator if a boss is actively fighting (claimed, past intro, with valid target)
+        bool isBossActiveAndEngaged = activeBoss != null &&
+                                     activeBoss.isBoss &&
+                                     activeBoss.gameObject != null &&
+                                     activeBoss.gameObject.activeInHierarchy &&
+                                     activeBoss.controllerId != ushort.MaxValue &&
+                                     activeBoss.hasStartedMovingNatively &&
+                                     activeBoss.TargetPlayerId != ushort.MaxValue;
+
+        ushort targetId = isBossActiveAndEngaged ? activeBoss!.TargetPlayerId : ushort.MaxValue;
+
+        var players = new System.Collections.Generic.List<(ushort Id, string Username, GameObject Obj)>();
+
+        // Local player
+        ushort localId = ClientAddon.Instance.LocalPlayerId;
+        string localName = ClientAddon.Instance.Api.ClientManager.Username ?? "";
+        if (HeroController.instance != null && HeroController.instance.gameObject != null) {
+            players.Add((localId, localName, HeroController.instance.gameObject));
+        }
+
+        // Remote players
+        foreach (var p in ClientAddon.Instance.GetPlayersInScene()) {
+            GameObject? pObj = p.PlayerObject;
+            if (pObj == null) {
+                try {
+                    var containerProp = p.GetType().GetProperty("PlayerContainer");
+                    if (containerProp != null) pObj = containerProp.GetValue(p) as GameObject;
+                } catch { }
+            }
+            if (pObj != null) {
+                players.Add((p.Id, p.Username ?? "", pObj));
+            }
+        }
+
+        foreach (var (pId, pName, pObj) in players) {
+            bool isTarget = (targetId != ushort.MaxValue && pId == targetId);
+
+            // Search only player object and immediate parent (player container), NOT scene root canvas!
+            Transform pTr = pObj.transform;
+            var searchTransforms = new System.Collections.Generic.List<Transform> { pTr };
+            if (pTr.parent != null && !pTr.parent.name.Contains("Scene") && !pTr.parent.name.Contains("Root")) {
+                searchTransforms.Add(pTr.parent);
+            }
+
+            foreach (var tr in searchTransforms) {
+                // Ensure nametag GameObject and its renderers are active/enabled if not cocooned
+                bool isPlayerCocooned = (pId == localId) ? ClientAddon.IsLocalPlayerCocooned : (ClientAddon.Instance != null && ClientAddon.Instance.CocoonedPlayers.Contains(pId));
+                if (!isPlayerCocooned) {
+                    var usernameChild = tr.Find("Username");
+                    if (usernameChild != null) {
+                        if (!usernameChild.gameObject.activeSelf) usernameChild.gameObject.SetActive(true);
+                        foreach (var r in usernameChild.GetComponentsInChildren<Renderer>(true)) {
+                            if (r != null && !r.enabled) r.enabled = true;
+                        }
+                    }
+                }
+
+                // 1. Check UI Text components on player nametags
+                foreach (var uiText in tr.GetComponentsInChildren<UnityEngine.UI.Text>(true)) {
+                    if (uiText == null) continue;
+                    string gName = uiText.gameObject.name.ToLower();
+                    if (gName.Contains("suicide") || gName.Contains("cocoon") || gName.Contains("hud") || gName.Contains("health")) continue;
+
+                    bool isNameTag = gName.Contains("name") || gName.Contains("tag") || gName.Contains("label") || gName.Contains("username") ||
+                                    (!string.IsNullOrEmpty(pName) && uiText.text != null && uiText.text.Contains(pName));
+                    if (!isNameTag) continue;
+
+                    if (!OriginalTextColors.ContainsKey(uiText)) {
+                        Color orig = uiText.color;
+                        OriginalTextColors[uiText] = (orig == Color.red) ? Color.white : orig;
+                    }
+                    uiText.color = isTarget ? Color.red : OriginalTextColors[uiText];
+                }
+
+                // 2. Check 3D TextMesh components on player nametags
+                foreach (var textMesh in tr.GetComponentsInChildren<TextMesh>(true)) {
+                    if (textMesh == null) continue;
+                    string gName = textMesh.gameObject.name.ToLower();
+                    bool isNameTag = gName.Contains("name") || gName.Contains("tag") || gName.Contains("label") || gName.Contains("username") ||
+                                    (!string.IsNullOrEmpty(pName) && textMesh.text != null && textMesh.text.Contains(pName));
+                    if (!isNameTag) continue;
+
+                    if (!OriginalTextColors.ContainsKey(textMesh)) {
+                        Color orig = textMesh.color;
+                        OriginalTextColors[textMesh] = (orig == Color.red) ? Color.white : orig;
+                    }
+                    textMesh.color = isTarget ? Color.red : OriginalTextColors[textMesh];
+                }
+
+                // 3. Dynamic check for TextMeshPro / TMP_Text components via Reflection
+                foreach (var comp in tr.GetComponentsInChildren<Component>(true)) {
+                    if (comp == null) continue;
+                    string cName = comp.GetType().Name;
+                    if (cName.Contains("TextMeshPro") || cName.Contains("TMP_Text")) {
+                        try {
+                            var colorProp = comp.GetType().GetProperty("color");
+                            if (colorProp != null && colorProp.CanWrite) {
+                                if (!OriginalTextColors.ContainsKey(comp)) {
+                                    var val = colorProp.GetValue(comp);
+                                    Color orig = (val is Color cVal) ? cVal : Color.white;
+                                    OriginalTextColors[comp] = (orig == Color.red) ? Color.white : orig;
+                                }
+                                colorProp.SetValue(comp, isTarget ? Color.red : OriginalTextColors[comp]);
+                            }
+                        } catch { }
+                    }
+                }
+            }
+        }
+    }
+
 
     private void UpdateSuicideUi() {
         if (suicideUiGo == null) {

@@ -144,13 +144,35 @@ public class EnemyDiePacket : IPacketData {
     public bool DropReliableDataIfNewerExists => false;
 
     public string EnemyName { get; set; } = string.Empty;
+    public float AttackDirection { get; set; }
+    public int AttackType { get; set; }
+    public bool HasCorpseSnapshot { get; set; }
+    public Math_Vector2 CorpsePosition { get; set; } = Math_Vector2.Zero;
+    public float CorpseRotation { get; set; }
+    public Math_Vector2 CorpseVelocity { get; set; } = Math_Vector2.Zero;
 
     public void WriteData(IPacket packet) {
         packet.Write(EnemyName ?? string.Empty);
+        packet.Write(AttackDirection);
+        packet.Write(AttackType);
+        packet.Write(HasCorpseSnapshot);
+        if (HasCorpseSnapshot) {
+            packet.Write(CorpsePosition);
+            packet.Write(CorpseRotation);
+            packet.Write(CorpseVelocity);
+        }
     }
 
     public void ReadData(IPacket packet) {
         EnemyName = packet.ReadString() ?? string.Empty;
+        AttackDirection = packet.ReadFloat();
+        AttackType = packet.ReadInt();
+        HasCorpseSnapshot = packet.ReadBool();
+        if (HasCorpseSnapshot) {
+            CorpsePosition = packet.ReadVector2();
+            CorpseRotation = packet.ReadFloat();
+            CorpseVelocity = packet.ReadVector2();
+        }
     }
 }
 
@@ -163,6 +185,8 @@ public class SpawnProjectilePacket : IPacketData {
     public Math_Vector2 Position { get; set; } = Math_Vector2.Zero;
     public Math_Vector3 Rotation { get; set; } = new Math_Vector3(0, 0, 0);
     public Math_Vector2 Velocity { get; set; } = Math_Vector2.Zero;
+    public float ScaleX { get; set; } = 1f;
+    public string ClipName { get; set; } = string.Empty;
 
     public void WriteData(IPacket packet) {
         packet.Write(PrefabName ?? string.Empty);
@@ -170,6 +194,8 @@ public class SpawnProjectilePacket : IPacketData {
         packet.Write(Position);
         packet.Write(Rotation);
         packet.Write(Velocity);
+        packet.Write(ScaleX);
+        packet.Write(ClipName ?? string.Empty);
     }
 
     public void ReadData(IPacket packet) {
@@ -178,6 +204,8 @@ public class SpawnProjectilePacket : IPacketData {
         Position = packet.ReadVector2();
         Rotation = packet.ReadVector3();
         Velocity = packet.ReadVector2();
+        ScaleX = packet.ReadFloat();
+        ClipName = packet.ReadString() ?? string.Empty;
     }
 }
 
@@ -196,14 +224,14 @@ public class PlayerIdNotifyPacket : IPacketData {
     public bool IsReliable => true;
     public bool DropReliableDataIfNewerExists => false;
 
-    public ushort PlayerId { get; set; }
+    public ushort AssignedPlayerId { get; set; }
 
     public void WriteData(IPacket packet) {
-        packet.Write(PlayerId);
+        packet.Write(AssignedPlayerId);
     }
 
     public void ReadData(IPacket packet) {
-        PlayerId = packet.ReadUShort();
+        AssignedPlayerId = packet.ReadUShort();
     }
 }
 
@@ -231,24 +259,6 @@ public class EnemyFsmStatePacket : IPacketData {
         StateName = packet.ReadString() ?? string.Empty;
         Position = packet.ReadVector2();
         ScaleX = packet.ReadFloat();
-    }
-}
-
-public class EnemyChildStatesPacket : IPacketData {
-    public bool IsReliable => true;
-    public bool DropReliableDataIfNewerExists => false;
-
-    public string EnemyName { get; set; } = string.Empty;
-    public string InactiveChildren { get; set; } = string.Empty;
-
-    public void WriteData(IPacket packet) {
-        packet.Write(EnemyName ?? string.Empty);
-        packet.Write(InactiveChildren ?? string.Empty);
-    }
-
-    public void ReadData(IPacket packet) {
-        EnemyName = packet.ReadString() ?? string.Empty;
-        InactiveChildren = packet.ReadString() ?? string.Empty;
     }
 }
 
@@ -303,5 +313,44 @@ public class CocoonDamagePacket : IPacketData {
     public void ReadData(IPacket packet) {
         TargetPlayerId = packet.ReadUShort();
         DamageDealt = packet.ReadInt();
+    }
+}
+
+public class SceneOwnerNotifyPacket : IPacketData {
+    public bool IsReliable => true;
+    public bool DropReliableDataIfNewerExists => false;
+
+    public ushort SceneOwnerId { get; set; } = ushort.MaxValue;
+
+    public void WriteData(IPacket packet) {
+        packet.Write(SceneOwnerId);
+    }
+
+    public void ReadData(IPacket packet) {
+        SceneOwnerId = packet.ReadUShort();
+    }
+}
+
+public class VerifyEnemyDieRequestPacket : IPacketData {
+    public bool IsReliable => true;
+    public bool DropReliableDataIfNewerExists => false;
+
+    public string EnemyName { get; set; } = string.Empty;
+    public float AttackDirection { get; set; }
+    public int AttackType { get; set; }
+    public ushort RequesterPlayerId { get; set; } = ushort.MaxValue;
+
+    public void WriteData(IPacket packet) {
+        packet.Write(EnemyName ?? string.Empty);
+        packet.Write(AttackDirection);
+        packet.Write(AttackType);
+        packet.Write(RequesterPlayerId);
+    }
+
+    public void ReadData(IPacket packet) {
+        EnemyName = packet.ReadString() ?? string.Empty;
+        AttackDirection = packet.ReadFloat();
+        AttackType = packet.ReadInt();
+        RequesterPlayerId = packet.ReadUShort();
     }
 }

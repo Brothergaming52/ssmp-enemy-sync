@@ -14,8 +14,9 @@ public enum EnemySyncPacketId : byte {
     PlayerIdNotify = 7,
     SpawnProjectile = 8,
     EnemyFsmState = 9,
-    EnemyChildStates = 10,
     BossSyncRequest = 11,
     PlayerCocoon = 12,
-    CocoonDamage = 13
+    CocoonDamage = 13,
+    SceneOwnerNotify = 14,
+    VerifyEnemyDieRequest = 15
 }

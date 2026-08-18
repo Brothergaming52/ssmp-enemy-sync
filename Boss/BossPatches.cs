@@ -3,9 +3,9 @@ using HarmonyLib;
 using HutongGames.PlayMaker;
 using HutongGames.PlayMaker.Actions;
 using UnityEngine;
-using EnemySyncing.Components;
 using EnemySyncing.Networking;
 using SSMP.Math;
+using EnemySyncing.Patches;
 using Vector3 = UnityEngine.Vector3;
 using Quaternion = UnityEngine.Quaternion;
 
@@ -16,8 +16,13 @@ internal class Patch_CreateObject {
     private static bool Prefix(CreateObject __instance) {
         if (__instance == null || __instance.Fsm == null || __instance.Fsm.GameObject == null) return true;
 
+        if (Patch_FsmEnterState.IsRemoteExecuting) {
+            __instance.Finish();
+            return false;
+        }
+
         var ea = SpawnerBossResolver.Resolve(__instance.Fsm.GameObject);
-        if (ea == null) return true;
+        if (ea == null) return true; // Non-boss/hero object — allow freely
 
         if (ea.controllerId != ushort.MaxValue && !ea.isController) {
             __instance.Finish();
@@ -47,8 +52,13 @@ internal class Patch_SpawnObjectFromGlobalPool {
     private static bool Prefix(SpawnObjectFromGlobalPool __instance) {
         if (__instance == null || __instance.Fsm == null || __instance.Fsm.GameObject == null) return true;
 
+        if (Patch_FsmEnterState.IsRemoteExecuting) {
+            __instance.Finish();
+            return false;
+        }
+
         var ea = SpawnerBossResolver.Resolve(__instance.Fsm.GameObject);
-        if (ea == null) return true;
+        if (ea == null) return true; // Non-boss/hero object — allow freely
 
         if (ea.controllerId != ushort.MaxValue && !ea.isController) {
             __instance.Finish();
@@ -78,8 +88,13 @@ internal class Patch_FlingObjectsFromGlobalPool {
     private static bool Prefix(FlingObjectsFromGlobalPool __instance) {
         if (__instance == null || __instance.Fsm == null || __instance.Fsm.GameObject == null) return true;
 
+        if (Patch_FsmEnterState.IsRemoteExecuting) {
+            __instance.Finish();
+            return false;
+        }
+
         var ea = SpawnerBossResolver.Resolve(__instance.Fsm.GameObject);
-        if (ea == null) return true;
+        if (ea == null) return true; // Non-boss/hero object — allow freely
 
         if (ea.controllerId != ushort.MaxValue && !ea.isController) {
             __instance.Finish();
@@ -100,8 +115,13 @@ internal class Patch_FlingObjectsFromGlobalPoolVel {
     private static bool Prefix(FlingObjectsFromGlobalPoolVel __instance) {
         if (__instance == null || __instance.Fsm == null || __instance.Fsm.GameObject == null) return true;
 
+        if (Patch_FsmEnterState.IsRemoteExecuting) {
+            __instance.Finish();
+            return false;
+        }
+
         var ea = SpawnerBossResolver.Resolve(__instance.Fsm.GameObject);
-        if (ea == null) return true;
+        if (ea == null) return true; // Non-boss/hero object — allow freely
 
         if (ea.controllerId != ushort.MaxValue && !ea.isController) {
             __instance.Finish();
@@ -122,8 +142,40 @@ internal class Patch_FlingObjectsFromGlobalPoolTime {
     private static bool Prefix(FlingObjectsFromGlobalPoolTime __instance) {
         if (__instance == null || __instance.Fsm == null || __instance.Fsm.GameObject == null) return true;
 
+        if (Patch_FsmEnterState.IsRemoteExecuting) {
+            __instance.Finish();
+            return false;
+        }
+
         var ea = SpawnerBossResolver.Resolve(__instance.Fsm.GameObject);
-        if (ea == null) return true;
+        if (ea == null) return true; // Non-boss/hero object — allow freely
+
+        if (ea.controllerId != ushort.MaxValue && !ea.isController) {
+            __instance.Finish();
+            return false;
+        }
+
+        Patch_BossSpawner_Helper.ActiveBossSpawner = ea;
+        return true;
+    }
+
+    private static void Postfix() {
+        Patch_BossSpawner_Helper.ActiveBossSpawner = null;
+    }
+}
+
+[HarmonyPatch(typeof(SpawnObjectFromGlobalPoolOverTime), "OnEnter")]
+internal class Patch_SpawnObjectFromGlobalPoolOverTime {
+    private static bool Prefix(SpawnObjectFromGlobalPoolOverTime __instance) {
+        if (__instance == null || __instance.Fsm == null || __instance.Fsm.GameObject == null) return true;
+
+        if (Patch_FsmEnterState.IsRemoteExecuting) {
+            __instance.Finish();
+            return false;
+        }
+
+        var ea = SpawnerBossResolver.Resolve(__instance.Fsm.GameObject);
+        if (ea == null) return true; // Non-boss/hero object — allow freely
 
         if (ea.controllerId != ushort.MaxValue && !ea.isController) {
             __instance.Finish();
@@ -142,6 +194,13 @@ internal class Patch_FlingObjectsFromGlobalPoolTime {
 [HarmonyPatch(typeof(ObjectPoolExtensions))]
 [HarmonyPatch("Spawn", new Type[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion) })]
 internal class Patch_ObjectPoolExtensions_Spawn1 {
+    private static bool Prefix(GameObject prefab) {
+        if (Patch_BossSpawner_Helper.IsNonControllerSpawn(prefab)) {
+            return false;
+        }
+        return true;
+    }
+
     private static void Postfix(GameObject __result) {
         Patch_BossSpawner_Helper.OnSpawned(__result);
     }
@@ -150,6 +209,13 @@ internal class Patch_ObjectPoolExtensions_Spawn1 {
 [HarmonyPatch(typeof(ObjectPoolExtensions))]
 [HarmonyPatch("Spawn", new Type[] { typeof(GameObject), typeof(Vector3) })]
 internal class Patch_ObjectPoolExtensions_Spawn2 {
+    private static bool Prefix(GameObject prefab) {
+        if (Patch_BossSpawner_Helper.IsNonControllerSpawn(prefab)) {
+            return false;
+        }
+        return true;
+    }
+
     private static void Postfix(GameObject __result) {
         Patch_BossSpawner_Helper.OnSpawned(__result);
     }
@@ -158,6 +224,13 @@ internal class Patch_ObjectPoolExtensions_Spawn2 {
 [HarmonyPatch(typeof(ObjectPoolExtensions))]
 [HarmonyPatch("Spawn", new Type[] { typeof(GameObject) })]
 internal class Patch_ObjectPoolExtensions_Spawn3 {
+    private static bool Prefix(GameObject prefab) {
+        if (Patch_BossSpawner_Helper.IsNonControllerSpawn(prefab)) {
+            return false;
+        }
+        return true;
+    }
+
     private static void Postfix(GameObject __result) {
         Patch_BossSpawner_Helper.OnSpawned(__result);
     }
@@ -166,6 +239,13 @@ internal class Patch_ObjectPoolExtensions_Spawn3 {
 [HarmonyPatch(typeof(ObjectPoolExtensions))]
 [HarmonyPatch("Spawn", new Type[] { typeof(GameObject), typeof(Transform), typeof(Vector3), typeof(Quaternion) })]
 internal class Patch_ObjectPoolExtensions_Spawn4 {
+    private static bool Prefix(GameObject prefab) {
+        if (Patch_BossSpawner_Helper.IsNonControllerSpawn(prefab)) {
+            return false;
+        }
+        return true;
+    }
+
     private static void Postfix(GameObject __result) {
         Patch_BossSpawner_Helper.OnSpawned(__result);
     }
@@ -174,6 +254,13 @@ internal class Patch_ObjectPoolExtensions_Spawn4 {
 [HarmonyPatch(typeof(ObjectPoolExtensions))]
 [HarmonyPatch("Spawn", new Type[] { typeof(GameObject), typeof(Transform) })]
 internal class Patch_ObjectPoolExtensions_Spawn5 {
+    private static bool Prefix(GameObject prefab) {
+        if (Patch_BossSpawner_Helper.IsNonControllerSpawn(prefab)) {
+            return false;
+        }
+        return true;
+    }
+
     private static void Postfix(GameObject __result) {
         Patch_BossSpawner_Helper.OnSpawned(__result);
     }
@@ -191,21 +278,13 @@ internal class Patch_FsmEnterState {
         if (IsRemoteExecuting) return;
         if (__instance == null || state == null) return;
         if (__instance.GameObject == null || __instance.Owner == null) return;
+
         var ea = SpawnerBossResolver.Resolve(__instance.GameObject);
         if (ea == null || !ea.isController) return;
         if (ea.isBoss && (ea.spawnDelayTimer > 0f || ea.controllerId == ushort.MaxValue)) return;
 
-        // Always sync FSM state transitions for bosses, summons, hazards, stalactites, and projectiles
-        bool isInternal = __instance.GameObject.transform.IsChildOf(ea.transform);
-        string fsmKey;
-        if (isInternal) {
-            fsmKey = ea.GetRelativePath(__instance.Owner.transform, ea.transform) + ":" + __instance.Name;
-        } else {
-            fsmKey = "scene:" + BossSyncManager.GetFullScenePath(__instance.GameObject.transform) + ":" + __instance.Name;
-            if (__instance.Owner is PlayMakerFSM ownerFsm) {
-                ea.TrackedExternalFsms[fsmKey] = ownerFsm;
-            }
-        }
+        // Sync FSM state transitions for bosses, summons, hazards, stalactites, and projectiles
+        string fsmKey = ea.GetRelativePath(__instance.Owner.transform, ea.transform) + ":" + __instance.Name;
         string stateName = state.Name;
         var pos = __instance.GameObject.transform.position;
         var scaleX = __instance.GameObject.transform.localScale.x;
@@ -218,7 +297,5 @@ internal class Patch_FsmEnterState {
             ScaleX = scaleX
         };
         ClientAddon.Instance?.SendPacket(EnemySyncPacketId.EnemyFsmState, packet);
-
-        ea.SendChildStates();
     }
 }

@@ -34,18 +34,45 @@ public class EnemyAvatar : MonoBehaviour {
     }
 
     private void OnDestroy() {
-        if (!string.IsNullOrEmpty(_enemyName) && ActiveAvatars.TryGetValue(_enemyName, out var ea) && ea == this) {
-            ActiveAvatars.Remove(_enemyName);
+        if (isController && (enemyName.Contains("_fs_") || IsHazardOrSummonOrProjectile())) {
+            var posPacket = new EnemyPositionPacket {
+                EnemyName = enemyName,
+                Position = new Math_Vector2(transform.position.x, transform.position.y),
+                ScaleX = transform.localScale.x,
+                Active = false,
+                ControllerId = controllerId
+            };
+            ClientAddon.Instance?.SendPacket(EnemySyncPacketId.EnemyPosition, posPacket);
+
+            var diePacket = new EnemyDiePacket {
+                EnemyName = enemyName
+            };
+            ClientAddon.Instance?.SendPacket(EnemySyncPacketId.EnemyDie, diePacket);
+        }
+
+        if (!string.IsNullOrEmpty(_enemyName)) {
+            if (ActiveAvatars.TryGetValue(_enemyName, out var ea) && ea == this) {
+                ActiveAvatars.Remove(_enemyName);
+            }
+            if (ClientAddon.Instance != null) {
+                ClientAddon.Instance.LastKnownPositions.Remove(_enemyName);
+                ClientAddon.Instance.LastKnownScales.Remove(_enemyName);
+                ClientAddon.Instance.LastKnownActiveStates.Remove(_enemyName);
+                ClientAddon.Instance.LastKnownControllers.Remove(_enemyName);
+                ClientAddon.Instance.LastKnownTargets.Remove(_enemyName);
+            }
         }
     }
+
 
     private void OnEnable() {
         lastSentActiveState = null;
         lastSentPosition = null;
+        puppetSpawnTime = Time.time;
     }
 
     private void OnDisable() {
-        if (isController && (enemyName.Contains("Summon") || enemyName.Contains("Stalactite"))) {
+        if (isController) {
             var posPacket = new EnemyPositionPacket {
                 EnemyName = enemyName,
                 Position = new Math_Vector2(transform.position.x, transform.position.y),
@@ -77,16 +104,18 @@ public class EnemyAvatar : MonoBehaviour {
     private bool hasSentSyncRequest = false;
     private Vector3 spawnPosition;
     private bool isSpawnPositionCaptured = false;
+    public Vector3 originalScenePosition;
+    public bool hasOriginalScenePosition = false;
+    public float lastPosUpdateReceivedTime = 0f;
     private float settleTimer = 0.5f;
 
     private string puppetControlFsmState = "";
-    private string lastSentInactiveCsv = "";
-    private float lastChildStateSendTime = 0f;
+    public float puppetSpawnTime = 0f;
 
     private float migrationCooldown = 0f;
     private const float MigrationCooldownDuration = 5f;
 
-    private bool hasStartedMovingNatively = false;
+    public bool hasStartedMovingNatively = false;
     private const float MaxTimerStep = 0.1f;
 
     private HealthManager? hm;
@@ -102,7 +131,6 @@ public class EnemyAvatar : MonoBehaviour {
     private float bossTargetTimer = 0f;
     private int lastKnownPlayerCount = 0;
 
-    public readonly Dictionary<string, PlayMakerFSM> TrackedExternalFsms = new Dictionary<string, PlayMakerFSM>();
     private PlayMakerFSM[] fsms = new PlayMakerFSM[0];
     private bool fsmsCached = false;
 
@@ -132,6 +160,149 @@ public class EnemyAvatar : MonoBehaviour {
         }
     }
 
+    public static bool IsGameplayOrDamageLayer(GameObject go) {
+        if (go == null) return false;
+
+        int layer = go.layer;
+
+        // 1. Explicitly ignore background, particle, cinematic & UI layers
+        // Layer 5 = UI, Layer 18 = Particle, Layer 20 = Cinematic, Layer 23 = Far BG, Layer 24 = Mid BG, Layer 25 = Near BG, Layer 27 = HUD
+        if (layer == 5 || layer == 18 || layer == 20 || layer == 23 || layer == 24 || layer == 25 || layer == 27) {
+            return false;
+        }
+
+        // 2. Known gameplay, enemy, projectile, hazard, and trigger layers
+        // Layer 11 = Enemies
+        // Layer 13 = Attack / Hero Attack
+        // Layer 14 = Projectiles / Enemy Attacks
+        // Layer 17 = Enemy Detector / Sensors / Damage Triggers
+        // Layer 22 = Debris / Interactive / Hazards
+        // Layer 26 = SubBouncer / Bouncer / Damage Zones
+        if (layer == 11 || layer == 13 || layer == 14 || layer == 17 || layer == 22 || layer == 26) {
+            return true;
+        }
+
+        // 3. For Default (0) or Terrain (8) layers, inspect child colliders & damage components
+        var col = go.GetComponentInChildren<Collider2D>(true);
+        if (col != null) {
+            int colLayer = col.gameObject.layer;
+            if (colLayer == 11 || colLayer == 13 || colLayer == 14 || colLayer == 17 || colLayer == 22 || colLayer == 26) {
+                return true;
+            }
+        }
+
+        // 4. Direct damage component check on Default/Terrain layer
+        if (go.GetComponentInChildren<DamageHero>(true) != null || go.GetComponentInChildren<HealthManager>(true) != null) {
+            return true;
+        }
+
+        return false;
+    }
+
+    public static bool IsBackgroundOrAmbientObject(GameObject go) {
+        if (go == null) return true;
+        if (!IsGameplayOrDamageLayer(go)) return true;
+
+        string nameLower = go.name.ToLower();
+
+        // 0. Door, gate, and environmental lock exclusions (NEVER sync arena doors or gates!)
+        if (nameLower.Contains("door") || nameLower.Contains("gate") || nameLower.Contains("lock") ||
+            nameLower.Contains("barrier") || nameLower.Contains("fence") || nameLower.Contains("portcullis")) {
+            return true;
+        }
+
+        // 1. Direct telegraph & hazard overrides (must NOT be filtered out even if they contain particle/effect)
+        if (nameLower.Contains("indicator") || nameLower.Contains("warning") || nameLower.Contains("telegraph") ||
+            nameLower.Contains("hazard") || nameLower.Contains("spike") || nameLower.Contains("stalactite") ||
+            nameLower.Contains("rock") || nameLower.Contains("boulder") || nameLower.Contains("damage")) {
+            return false;
+        }
+
+        // 2. Ambient fauna, insects & decorative creatures (dragonfly, flies, bg bugs)
+        if (nameLower.Contains("dragonfly") || nameLower.Contains("butterfly") || nameLower.Contains("moth") ||
+            nameLower.Contains("beetle") || nameLower.Contains("bird") || nameLower.Contains("ambient_bug") ||
+            nameLower.Contains("decor_bug") || nameLower.Contains("bg_bug")) {
+            return true;
+        }
+
+        // 3. Environment decor, props, background scenery
+        if (nameLower.Contains("background") || nameLower.StartsWith("bg_") || nameLower.Contains("decor") ||
+            nameLower.Contains("foliage") || nameLower.Contains("curtain") || nameLower.Contains("statue") ||
+            nameLower.Contains("banner") || nameLower.Contains("chain_decor") || nameLower.Contains("leaf_bg") ||
+            nameLower.Contains("grass_bg")) {
+            return true;
+        }
+
+        // 4. System visual, audio, camera, UI, HUD
+        if (nameLower.Contains("camera") || nameLower.Contains("canvas") || nameLower.Contains("hud") ||
+            nameLower.Contains("ui_") || nameLower.Contains("menu") || nameLower.Contains("fader") ||
+            nameLower.Contains("audio") || nameLower.Contains("music") || nameLower.Contains("sound") ||
+            nameLower.Contains("jingle") || nameLower.Contains("light_beam_bg")) {
+            return true;
+        }
+
+        return false;
+    }
+
+    public static bool IsHazardOrDamageOrTelegraph(GameObject go) {
+        if (go == null) return false;
+        if (!IsGameplayOrDamageLayer(go)) return false;
+        if (IsBackgroundOrAmbientObject(go)) return false;
+
+        // If this object is a child of an enemy or health manager (e.g. Stab Hit, Slash Hit, attack range), it is NOT a hazard!
+        if (go.transform.parent != null && (go.GetComponentInParent<HealthManager>() != null || go.transform.parent.GetComponentInParent<EnemyAvatar>() != null)) {
+            return false;
+        }
+
+        string nameLower = go.name.ToLower();
+        if (nameLower.Contains("hit") || nameLower.Contains("stab") || nameLower.Contains("slash") ||
+            nameLower.Contains("attack") || nameLower.Contains("bite") || nameLower.Contains("punch") ||
+            nameLower.Contains("range") || nameLower.Contains("detector") || nameLower.Contains("trigger") ||
+            nameLower.Contains("alert") || nameLower.Contains("helper") || nameLower.Contains("parry") ||
+            nameLower.Contains("patrol") || nameLower.Contains("turn") || nameLower.Contains("sight")) {
+            return false;
+        }
+
+
+        // 1. Telegraphy & Warning Indicators
+        if (nameLower.Contains("indicator") || nameLower.Contains("warning") || nameLower.Contains("telegraph") ||
+            nameLower.Contains("reticle") || nameLower.Contains("target_marker") || nameLower.Contains("danger_zone") ||
+            nameLower.Contains("anticipation") || nameLower.Contains("threat") || nameLower.Contains("alert") ||
+            nameLower.Contains("falling_indicator") || nameLower.Contains("rock_indicator") || nameLower.Contains("drop_indicator") ||
+            nameLower.Contains("ground_effect") || nameLower.Contains("floor_warning") || nameLower.Contains("aim")) {
+            return true;
+        }
+
+        // 2. Hazards, Traps & Damage Objects
+        if (nameLower.Contains("hazard") || nameLower.Contains("spike") || nameLower.Contains("stalactite") ||
+            nameLower.Contains("rock") || nameLower.Contains("boulder") || nameLower.Contains("bomb") ||
+            nameLower.Contains("mine") || nameLower.Contains("saw") || nameLower.Contains("blade") ||
+            nameLower.Contains("trap") || nameLower.Contains("lava") || nameLower.Contains("acid") ||
+            nameLower.Contains("fire") || nameLower.Contains("flame") || nameLower.Contains("laser") ||
+            nameLower.Contains("beam") || nameLower.Contains("shockwave") || nameLower.Contains("thorn") ||
+            nameLower.Contains("spear") || nameLower.Contains("claw") || nameLower.Contains("drip") ||
+            nameLower.Contains("pit") || nameLower.Contains("icicle") || nameLower.Contains("spit") ||
+            nameLower.Contains("shot") || nameLower.Contains("bullet") || nameLower.Contains("blast") ||
+            nameLower.Contains("lightning") || nameLower.Contains("zap") || nameLower.Contains("electric") ||
+            nameLower.Contains("rubble") || nameLower.Contains("debris") || nameLower.Contains("damage")) {
+            return true;
+        }
+
+        // 3. Components Check: DamageHero, HealthManager, or Damage FSMs
+        if (go.GetComponentInChildren<DamageHero>(true) != null) return true;
+        if (go.GetComponentInChildren<HealthManager>(true) != null) return true;
+
+        foreach (var comp in go.GetComponentsInChildren<MonoBehaviour>(true)) {
+            if (comp == null) continue;
+            string compTypeName = comp.GetType().Name.ToLower();
+            if (compTypeName.Contains("damage") || compTypeName.Contains("hazard") || compTypeName.Contains("telegraph") || compTypeName.Contains("indicator")) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public bool IsHazardOrSummonOrProjectile() {
         if (isBoss) return true;
         if (enemyName.Contains("_fs_")) return true;
@@ -142,11 +313,16 @@ public class EnemyAvatar : MonoBehaviour {
             lower.Contains("fire") || lower.Contains("flame") || lower.Contains("acid") ||
             lower.Contains("pillar") || lower.Contains("crystal") || lower.Contains("orb") ||
             lower.Contains("projectile") || lower.Contains("wave") || lower.Contains("thorn") ||
-            lower.Contains("drip") || lower.Contains("spear") || lower.Contains("claw")) {
+            lower.Contains("drip") || lower.Contains("spear") || lower.Contains("claw") ||
+            lower.Contains("indicator") || lower.Contains("warning") || lower.Contains("telegraph") ||
+            lower.Contains("sign") || lower.Contains("target") || lower.Contains("crosshair") ||
+            lower.Contains("ray") || lower.Contains("mark") || lower.Contains("ground_effect") || lower.Contains("floor_warning")) {
             return true;
         }
         return false;
     }
+
+    public float lastTargetConfirmTime = 0f;
 
     private void HandlePuppetFsms() {
         if (spawnDelayTimer > 0f) return;
@@ -168,28 +344,47 @@ public class EnemyAvatar : MonoBehaviour {
                         fsm.enabled = false;
                     }
                 }
-                Debug.Log($"[EnemySync] Disabled FSMs on puppet enemy '{enemyName}' (non-boss, target locked to {TargetPlayerId})");
+                Debug.Log($"[EnemySync] Disabled FSMs on puppet enemy '{enemyName}' during active combat (controller = {controllerId}, target = {TargetPlayerId})");
+            }
+        }
+    }
+
+    private void Awake() {
+        if (string.IsNullOrEmpty(_enemyName)) {
+            if (gameObject.name.Contains("_fs_") || gameObject.name.StartsWith("scene:")) {
+                enemyName = gameObject.name;
+            } else {
+                enemyName = BossSyncManager.GetFullScenePath(transform);
             }
         }
     }
 
     private void Start() {
-        enemyName = gameObject.name;
-        ActiveAvatars[enemyName] = this;
+        if (!string.IsNullOrEmpty(enemyName) && !ActiveAvatars.ContainsKey(enemyName)) {
+            ActiveAvatars[enemyName] = this;
+        }
         hm = GetComponent<HealthManager>();
         isBoss = hm != null && hm.hp > 100;
+
+        if (!hasOriginalScenePosition) {
+            originalScenePosition = transform.position;
+            hasOriginalScenePosition = true;
+        }
 
         targetPosition = transform.position;
         targetScaleX = transform.localScale.x;
         targetActive = gameObject.activeSelf;
 
-        isController = false;
-        controllerId = ushort.MaxValue;
-        TargetPlayerId = ushort.MaxValue;
-
-        hasStartedMovingNatively = false;
-
-        Debug.Log($"[EnemySync] Enemy '{enemyName}' spawned locally (isBoss: {isBoss}, HP: {(hm != null ? hm.hp : -1)})");
+        if (enemyName.Contains("_fs_")) {
+            string[] parts = enemyName.Split(new[] { "_fs_" }, StringSplitOptions.None);
+            if (parts.Length >= 2) {
+                string[] idParts = parts[1].Split('_');
+                if (idParts.Length >= 1 && ushort.TryParse(idParts[0], out var parsedId)) {
+                    controllerId = parsedId;
+                    TargetPlayerId = parsedId;
+                }
+            }
+        }
 
         // Apply last known state if available
         if (ClientAddon.Instance != null) {
@@ -227,16 +422,16 @@ public class EnemyAvatar : MonoBehaviour {
             }
         }
 
-        if (enemyName.Contains("_fs_")) {
-            string[] parts = enemyName.Split(new[] { "_fs_" }, StringSplitOptions.None);
-            if (parts.Length >= 2) {
-                string[] idParts = parts[1].Split('_');
-                if (idParts.Length >= 1 && ushort.TryParse(idParts[0], out var parsedId)) {
-                    controllerId = parsedId;
-                    TargetPlayerId = parsedId;
-                }
-            }
+        if (controllerId != ushort.MaxValue && ClientAddon.Instance != null) {
+            isController = (controllerId == ClientAddon.Instance.LocalPlayerId);
         }
+
+        if (isController) {
+            hasStartedMovingNatively = true;
+            fsmDisabledForPuppet = false;
+        }
+
+        Debug.Log($"[EnemySync] Enemy '{enemyName}' spawned locally (isBoss: {isBoss}, HP: {(hm != null ? hm.hp : -1)}, isController: {isController}, controller: {controllerId})");
 
         rb = GetComponent<Rigidbody2D>();
         if (rb != null) {
@@ -258,8 +453,32 @@ public class EnemyAvatar : MonoBehaviour {
         }
     }
 
+
     private void Update() {
-        if (GameManager.instance == null || GameManager.instance.GameState != GlobalEnums.GameState.PLAYING || HeroController.instance == null) {
+        if (GameManager.instance == null || HeroController.instance == null) {
+            return;
+        }
+
+        bool isLocalPaused = (GameManager.instance != null && GameManager.instance.isPaused);
+        if (isLocalPaused && isController) {
+            ushort otherPlayerId = ushort.MaxValue;
+            if (ClientAddon.Instance != null) {
+                foreach (var player in ClientAddon.Instance.GetPlayersInScene()) {
+                    if (player.Id != ClientAddon.Instance.LocalPlayerId) {
+                        otherPlayerId = player.Id;
+                        break;
+                    }
+                }
+            }
+            if (otherPlayerId != ushort.MaxValue) {
+                SetTargetAndController(TargetPlayerId != ushort.MaxValue ? TargetPlayerId : otherPlayerId, otherPlayerId);
+            } else {
+                ReleaseControl();
+            }
+            return;
+        }
+
+        if (GameManager.instance == null || GameManager.instance.GameState != GlobalEnums.GameState.PLAYING) {
             return;
         }
 
@@ -311,24 +530,8 @@ public class EnemyAvatar : MonoBehaviour {
         }
 
         if (ClientAddon.Instance == null || ClientAddon.Instance.Api == null || !ClientAddon.Instance.Api.NetClient.IsConnected) {
-            isController = false;
-            return;
-        }
-
-        bool isLocalPaused = (GameManager.instance != null && GameManager.instance.isPaused);
-        if (isLocalPaused && isController) {
-            ushort otherPlayerId = ushort.MaxValue;
-            foreach (var player in ClientAddon.Instance.GetPlayersInScene()) {
-                if (player.Id != ClientAddon.Instance.LocalPlayerId) {
-                    otherPlayerId = player.Id;
-                    break;
-                }
-            }
-            if (otherPlayerId != ushort.MaxValue) {
-                SetTargetAndController(TargetPlayerId != ushort.MaxValue ? TargetPlayerId : otherPlayerId, otherPlayerId);
-            } else {
-                ReleaseControl();
-            }
+            isController = true;
+            controllerId = ushort.MaxValue;
             return;
         }
 
@@ -344,11 +547,11 @@ public class EnemyAvatar : MonoBehaviour {
             return;
         }
 
-        isController = (controllerId == ClientAddon.Instance.LocalPlayerId);
+        isController = (controllerId != ushort.MaxValue && ClientAddon.Instance != null && controllerId == ClientAddon.Instance.LocalPlayerId);
 
         if (rb != null && hasCachedBodyType) {
             if (isController || controllerId == ushort.MaxValue || spawnDelayTimer > 0f) {
-                if (!wasController) {
+                if (!wasController || rb.bodyType != originalBodyType) {
                     if (rb.bodyType != originalBodyType) {
                         rb.bodyType = originalBodyType;
                     }
@@ -361,10 +564,6 @@ public class EnemyAvatar : MonoBehaviour {
             }
         }
         wasController = isController;
-
-        if (TargetPlayer != null) {
-            Patches.TargetPatches.RedirectAllFsmTargetVariables(gameObject, TargetPlayer);
-        }
 
         if (isController) {
             noRespondCounter = 0f;
@@ -398,9 +597,9 @@ public class EnemyAvatar : MonoBehaviour {
                     TriggerBossClaim();
                 }
             } else {
-                if (HeroController.instance != null && !IsPlayerDead(HeroController.instance.gameObject)) {
+                if (HeroController.instance != null && !IsPlayerDeadOrCocooned(HeroController.instance.gameObject)) {
                     float dist = Vector2.Distance(HeroController.instance.transform.position, transform.position);
-                    if (dist <= 35.0f) {
+                    if (dist <= 15.0f) {
                         TryClaimEnemy();
                     }
                 }
@@ -409,6 +608,26 @@ public class EnemyAvatar : MonoBehaviour {
     }
 
     private void SyncAsController() {
+        if (!isBoss && !IsHazardOrSummonOrProjectile() && TargetPlayerId == ushort.MaxValue) {
+            float distToLocalHero = HeroController.instance != null ? Vector3.Distance(transform.position, HeroController.instance.transform.position) : 999f;
+            if (distToLocalHero > 25.0f) {
+                bool playerNearby = false;
+                if (ClientAddon.Instance != null) {
+                    foreach (var p in ClientAddon.Instance.GetPlayersInScene()) {
+                        if (p.PlayerObject != null && Vector3.Distance(transform.position, p.PlayerObject.transform.position) <= 25.0f) {
+                            playerNearby = true;
+                            break;
+                        }
+                    }
+                }
+                if (!playerNearby) {
+                    Debug.Log($"[EnemySync] Local player walked away (>25u) from unclaimed FOV enemy '{enemyName}'. Auto-releasing control.");
+                    ReleaseControl();
+                    return;
+                }
+            }
+        }
+
         float dynamicInterval = SyncInterval;
         if (!isBoss && ClientAddon.Instance != null) {
             float closestDist = float.MaxValue;
@@ -435,15 +654,12 @@ public class EnemyAvatar : MonoBehaviour {
             bool currentActive = gameObject.activeInHierarchy;
             bool activeChanged = !lastSentActiveState.HasValue || lastSentActiveState.Value != currentActive;
 
-            if (TargetPlayerId != ushort.MaxValue || isBoss || IsHazardOrSummonOrProjectile()) {
-                bool positionChanged = !lastSentPosition.HasValue || Vector2.Distance(lastSentPosition.Value, currentPos) > 0.05f;
-                shouldSend = activeChanged || positionChanged;
-            } else {
-                bool movedRange = !lastSentPosition.HasValue || Vector2.Distance(lastSentPosition.Value, currentPos) >= 1.0f;
-                shouldSend = activeChanged || movedRange;
-            }
+            bool positionChanged = !lastSentPosition.HasValue || Vector2.Distance(lastSentPosition.Value, currentPos) > 0.05f;
+            bool heartbeatNeeded = !isBoss && (Time.time - lastSentPositionTime > 1.5f);
+            shouldSend = activeChanged || positionChanged || heartbeatNeeded;
 
             if (shouldSend) {
+                lastSentPositionTime = Time.time;
                 lastSentActiveState = currentActive;
                 lastSentPosition = currentPos;
 
@@ -469,6 +685,8 @@ public class EnemyAvatar : MonoBehaviour {
         }
     }
 
+    private float lastSentPositionTime = 0f;
+
     private void SyncAsPuppet() {
         ResolveTargetPlayer();
 
@@ -492,25 +710,60 @@ public class EnemyAvatar : MonoBehaviour {
             }
         }
 
-        if (!isBoss && !IsHazardOrSummonOrProjectile() && !isControllerValid) {
-            Debug.Log($"[EnemySync] Controller for non-boss enemy '{enemyName}' no longer valid/active. Resetting to unclaimed.");
-            controllerId = ushort.MaxValue;
-            TargetPlayerId = ushort.MaxValue;
-            noRespondCounter = 0f;
-            if (rb != null && hasCachedBodyType) {
-                rb.bodyType = originalBodyType;
+        if (!isBoss && IsHazardOrSummonOrProjectile() && !isController) {
+            if (lastPosUpdateReceivedTime > 0f && (Time.time - lastPosUpdateReceivedTime > 2.5f)) {
+                if (hasOriginalScenePosition && Vector3.Distance(targetPosition, originalScenePosition) > 0.1f) {
+                    targetPosition = originalScenePosition;
+                    if (rb != null) rb.position = originalScenePosition;
+                    transform.position = originalScenePosition;
+                    Debug.Log($"[EnemySync] Resetting idle hazard '{enemyName}' back to original scene position {originalScenePosition}");
+                }
+            }
+        }
+
+        if (!isBoss && !IsHazardOrSummonOrProjectile()) {
+            bool isCtrlDead = IsControllerDeadOrInvalid();
+
+            if (isCtrlDead) {
+                if (HeroController.instance != null && !IsPlayerDeadOrCocooned(HeroController.instance.gameObject)) {
+                    float localDist = Vector2.Distance(HeroController.instance.transform.position, transform.position);
+                    if (localDist <= 15.0f) {
+                        Debug.Log($"[EnemySync] Puppet enemy '{enemyName}' has dead/inactive controller {controllerId}. Local player claiming authority & re-enabling FSMs.");
+                        fsmDisabledForPuppet = false;
+                        ReEnableFSMs();
+                        if (rb != null && hasCachedBodyType) {
+                            rb.bodyType = originalBodyType;
+                        }
+                        SetTargetAndController(ushort.MaxValue, ClientAddon.Instance?.LocalPlayerId ?? ushort.MaxValue);
+                        return;
+                    }
+                }
+
+                Debug.Log($"[EnemySync] Controller for non-boss enemy '{enemyName}' no longer valid/active. Resetting to unclaimed & re-enabling FSMs.");
+                controllerId = ushort.MaxValue;
+                TargetPlayerId = ushort.MaxValue;
+                noRespondCounter = 0f;
+                fsmDisabledForPuppet = false;
+                ReEnableFSMs();
+                if (rb != null && hasCachedBodyType) {
+                    rb.bodyType = originalBodyType;
+                }
             }
         }
     }
+
+
 
     public bool IsControllerDeadOrInvalid() {
         if (controllerId == ushort.MaxValue) return true;
         if (ClientAddon.Instance == null) return true;
         if (controllerId == ClientAddon.Instance.LocalPlayerId) {
-            return HeroController.instance == null || IsPlayerDead(HeroController.instance.gameObject);
+            return HeroController.instance == null || IsPlayerDead(HeroController.instance.gameObject) || ClientAddon.IsLocalPlayerCocooned;
         } else {
             var player = ClientAddon.Instance.GetPlayer(controllerId);
-            return player == null || !player.IsInLocalScene || player.PlayerObject == null || IsPlayerDead(player.PlayerObject);
+            if (player == null || !player.IsInLocalScene) return true;
+            if (ClientAddon.Instance.CocoonedPlayers.Contains(controllerId)) return true;
+            return false;
         }
     }
 
@@ -541,7 +794,9 @@ public class EnemyAvatar : MonoBehaviour {
                               puppetControlFsmState == "Stun Knockback" || puppetControlFsmState == "Stunned Airborne" ||
                               puppetControlFsmState == "Stun");
 
-            if (rb != null) {
+            bool isProjectile = enemyName.Contains("_fs_");
+
+            if (rb != null && !isProjectile) {
                 if (rb.bodyType != RigidbodyType2D.Kinematic) {
                     rb.bodyType = RigidbodyType2D.Kinematic;
                 }
@@ -549,18 +804,73 @@ public class EnemyAvatar : MonoBehaviour {
                 rb.angularVelocity = 0f;
             }
 
+            if (!isProjectile) {
+                foreach (var childRb in GetComponentsInChildren<Rigidbody2D>(true)) {
+                    if (childRb != null) {
+                        if (childRb.bodyType != RigidbodyType2D.Kinematic) {
+                            childRb.bodyType = RigidbodyType2D.Kinematic;
+                        }
+                        childRb.linearVelocity = Vector2.zero;
+                        childRb.angularVelocity = 0f;
+                    }
+                }
+            }
+
             Vector3 diff = targetPosition - transform.position;
             float threshold = isBoss ? 15.0f : 25.0f;
-            if (diff.magnitude > threshold || isStunned) {
-                if (rb != null) rb.position = targetPosition;
-                transform.position = targetPosition;
+            Vector3 finalPos;
+            bool isHazard = IsHazardOrSummonOrProjectile();
+
+            if (isHazard || isProjectile) {
+                float lerpRate = Mathf.Max(25.0f, diff.magnitude * 15.0f);
+                finalPos = Vector3.Lerp(transform.position, targetPosition, Time.deltaTime * lerpRate);
+            } else if (diff.magnitude > threshold || isStunned) {
+                finalPos = ClampPositionToTerrain(transform.position, targetPosition);
             } else {
-                float effectiveLerpRate = (TargetPlayerId == ushort.MaxValue && !isBoss) ? 12.0f : 25.0f;
+                float effectiveLerpRate = 25.0f;
                 Vector3 nextPos = Vector3.Lerp(transform.position, targetPosition, Time.deltaTime * effectiveLerpRate);
-                if (rb != null) rb.MovePosition(nextPos);
-                transform.position = nextPos;
+                finalPos = ClampPositionToTerrain(transform.position, nextPos);
+            }
+
+            if (rb != null && rb.bodyType != RigidbodyType2D.Dynamic) {
+                rb.position = finalPos;
+            }
+            transform.position = finalPos;
+        }
+    }
+
+
+    public static readonly int TerrainLayerMask = (1 << 8);
+
+    public Vector3 ClampPositionToTerrain(Vector3 currentPos, Vector3 targetPos) {
+        if (gameObject == null) return targetPos;
+        if (IsHazardOrSummonOrProjectile()) return targetPos;
+
+        string stateLower = puppetControlFsmState.ToLower();
+        string nameLower = enemyName.ToLower();
+
+        if (stateLower.Contains("dig") || stateLower.Contains("burrow") || stateLower.Contains("underground") ||
+            stateLower.Contains("submerge") || stateLower.Contains("wall") || stateLower.Contains("ceiling") ||
+            stateLower.Contains("phase") || stateLower.Contains("teleport") || stateLower.Contains("vanish") ||
+            stateLower.Contains("hide") || stateLower.Contains("disappear") || stateLower.Contains("dive") ||
+            nameLower.Contains("wall") || nameLower.Contains("burrow")) {
+            return targetPos;
+        }
+
+        Vector2 start2D = new Vector2(currentPos.x, currentPos.y);
+        Vector2 target2D = new Vector2(targetPos.x, targetPos.y);
+        Vector2 dir = target2D - start2D;
+        float dist = dir.magnitude;
+
+        if (dist > 0.05f) {
+            var hit = Physics2D.Linecast(start2D, target2D, TerrainLayerMask);
+            if (hit.collider != null && hit.collider.gameObject != gameObject && !hit.collider.transform.IsChildOf(transform) && hit.fraction > 0f && !hit.collider.isTrigger) {
+                Vector2 clamped2D = hit.point + hit.normal * 0.2f;
+                return new Vector3(clamped2D.x, clamped2D.y, targetPos.z);
             }
         }
+
+        return targetPos;
     }
 
     private void ResolveTargetPlayer() {
@@ -576,10 +886,20 @@ public class EnemyAvatar : MonoBehaviour {
                 var player = ClientAddon.Instance.GetPlayer(TargetPlayerId);
                 if (player != null && player.IsInLocalScene) {
                     TargetPlayer = player.PlayerObject;
+                    if (TargetPlayer == null) {
+                        try {
+                            var containerProp = player.GetType().GetProperty("PlayerContainer");
+                            if (containerProp != null) TargetPlayer = containerProp.GetValue(player) as GameObject;
+                        } catch { }
+                    }
                 } else {
                     TargetPlayer = null;
                 }
             }
+        }
+
+        if (TargetPlayer != null) {
+            Patches.TargetPatches.RedirectAllFsmTargetVariables(gameObject, TargetPlayer);
         }
     }
 
@@ -588,6 +908,7 @@ public class EnemyAvatar : MonoBehaviour {
         if (!hasSentSyncRequest) {
             hasSentSyncRequest = true;
             hasStartedMovingNatively = true;
+            spawnDelayTimer = 0f;
             Debug.Log($"[EnemySync] Boss '{enemyName}' trigger sequence initiated. Requesting sync subscription.");
             var reqPacket = new BossSyncRequestPacket { EnemyName = enemyName, Subscribe = true };
             ClientAddon.Instance?.SendPacket(EnemySyncPacketId.BossSyncRequest, reqPacket);
@@ -595,8 +916,10 @@ public class EnemyAvatar : MonoBehaviour {
         if (controllerId == ushort.MaxValue) {
             ushort localId = ClientAddon.Instance?.LocalPlayerId ?? ushort.MaxValue;
             if (localId != ushort.MaxValue) {
-                Debug.Log($"[EnemySync] Local player {localId} triggered boss '{enemyName}' first! Claiming control.");
-                SetTargetAndController(localId, localId);
+                if (HeroController.instance != null && !IsPlayerDeadOrCocooned(HeroController.instance.gameObject)) {
+                    Debug.Log($"[EnemySync] Local player {localId} triggered boss '{enemyName}' first! Claiming control.");
+                    SetTargetAndController(localId, localId);
+                }
             }
         }
     }
@@ -605,17 +928,22 @@ public class EnemyAvatar : MonoBehaviour {
         if (ClientAddon.Instance == null) return;
         if (!isController) return;
 
+        ResolveTargetPlayer();
+
         bool targetInvalid = false;
-        if (TargetPlayer == null) {
-            targetInvalid = true;
-        } else {
+        if (TargetPlayer == null && TargetPlayerId != ushort.MaxValue) {
+            var p = ClientAddon.Instance.GetPlayer(TargetPlayerId);
+            if (TargetPlayerId != ClientAddon.Instance.LocalPlayerId && (p == null || !p.IsInLocalScene)) {
+                targetInvalid = true;
+            }
+        } else if (TargetPlayer != null) {
             if (TargetPlayerId == ClientAddon.Instance.LocalPlayerId) {
-                if (IsPlayerDeadOrCocooned(HeroController.instance.gameObject) || Vector2.Distance(HeroController.instance.transform.position, transform.position) > 50.0f) {
+                if (IsPlayerDeadOrCocooned(HeroController.instance.gameObject)) {
                     targetInvalid = true;
                 }
             } else {
                 var player = ClientAddon.Instance.GetPlayer(TargetPlayerId);
-                if (player == null || !player.IsInLocalScene || player.PlayerObject == null || IsPlayerDeadOrCocooned(player.PlayerObject) || Vector2.Distance(player.PlayerObject.transform.position, transform.position) > 50.0f) {
+                if (player == null || !player.IsInLocalScene || player.PlayerObject == null || IsPlayerDeadOrCocooned(player.PlayerObject)) {
                     targetInvalid = true;
                 }
             }
@@ -624,9 +952,14 @@ public class EnemyAvatar : MonoBehaviour {
         if (targetInvalid) {
             SelectBossTarget();
         } else {
+            // Continuously re-enforce FSM target redirection on active boss so PlayMaker FSMs don't revert to local knight!
+            if (TargetPlayer != null) {
+                Patches.TargetPatches.RedirectAllFsmTargetVariables(gameObject, TargetPlayer);
+            }
+
             bossTargetTimer -= Time.deltaTime;
             if (bossTargetTimer <= 0f) {
-                bossTargetTimer = UnityEngine.Random.Range(15f, 20f);
+                bossTargetTimer = 15.0f;
                 SelectBossTarget();
             }
         }
@@ -639,24 +972,27 @@ public class EnemyAvatar : MonoBehaviour {
         var candidates = new List<ushort>();
 
         if (HeroController.instance != null && !IsPlayerDeadOrCocooned(HeroController.instance.gameObject)) {
-            float dist = Vector2.Distance(HeroController.instance.transform.position, transform.position);
-            if (dist <= 40.0f) {
-                candidates.Add(ClientAddon.Instance.LocalPlayerId);
-            }
+            candidates.Add(ClientAddon.Instance.LocalPlayerId);
         }
 
         foreach (var player in ClientAddon.Instance.GetPlayersInScene()) {
             if (player.PlayerObject != null && !IsPlayerDeadOrCocooned(player.PlayerObject)) {
-                float dist = Vector2.Distance(player.PlayerObject.transform.position, transform.position);
-                if (dist <= 40.0f) {
-                    candidates.Add(player.Id);
-                }
+                candidates.Add(player.Id);
+            }
+        }
+
+        if (candidates.Count > 1) {
+            // Filter out current target if another valid player exists so target rotates to another player
+            var altCandidates = candidates.FindAll(id => id != TargetPlayerId);
+            if (altCandidates.Count > 0) {
+                candidates = altCandidates;
             }
         }
 
         if (candidates.Count > 0) {
             candidates.Sort();
             ushort selectedTargetId = candidates[UnityEngine.Random.Range(0, candidates.Count)];
+            bossTargetTimer = 15.0f;
             Debug.Log($"[EnemySync] Boss '{enemyName}' selected target: Target = {selectedTargetId}, Controller = {controllerId}");
             SetTargetAndController(selectedTargetId, controllerId);
         }
@@ -677,11 +1013,33 @@ public class EnemyAvatar : MonoBehaviour {
         float dist = Vector2.Distance(transform.position, HeroController.instance.transform.position);
         if (dist > 15.0f) return;
 
+        ushort localId = ClientAddon.Instance.LocalPlayerId;
+        if (localId == ushort.MaxValue) return;
+
+        bool shouldClaim = false;
+
         if (controllerId == ushort.MaxValue) {
-            ushort localId = ClientAddon.Instance.LocalPlayerId;
+            shouldClaim = true;
+        } else if (controllerId != localId) {
+            bool isCtrlDead = IsControllerDeadOrInvalid();
+            bool isUnresponsive = (lastPosUpdateReceivedTime > 0f && (Time.time - lastPosUpdateReceivedTime > 4.0f));
+            if (isCtrlDead || isUnresponsive) {
+                shouldClaim = true;
+                Debug.Log($"[EnemySync] Local player is close ({dist:F1}u) to '{enemyName}' while current controller {controllerId} is dead/unresponsive. Taking over authority.");
+            }
+        }
+
+        if (shouldClaim) {
+            fsmDisabledForPuppet = false;
+            ReEnableFSMs();
+            if (rb != null && hasCachedBodyType) {
+                rb.bodyType = originalBodyType;
+            }
             SetTargetAndController(ushort.MaxValue, localId);
         }
     }
+
+
 
     public void SetTargetAndControllerLocal(ushort targetId, ushort ctrlId) {
         Vector3 preservedPos = transform.position;
@@ -692,6 +1050,19 @@ public class EnemyAvatar : MonoBehaviour {
         ResolveTargetPlayer();
         noRespondCounter = 0f;
         migrationCooldown = 4.0f;
+
+        if (isBoss) {
+            bossTargetTimer = 15.0f;
+            if (ctrlId != ushort.MaxValue) {
+                spawnDelayTimer = 0f;
+                hasStartedMovingNatively = true;
+                if (!isController && !hasSentSyncRequest) {
+                    hasSentSyncRequest = true;
+                    var reqPacket = new BossSyncRequestPacket { EnemyName = enemyName, Subscribe = true };
+                    ClientAddon.Instance?.SendPacket(EnemySyncPacketId.BossSyncRequest, reqPacket);
+                }
+            }
+        }
 
         if (TargetPlayer != null) {
             Patches.TargetPatches.RedirectAllFsmTargetVariables(gameObject, TargetPlayer);
@@ -714,9 +1085,9 @@ public class EnemyAvatar : MonoBehaviour {
     }
 
     public void SetTargetAndController(ushort targetId, ushort ctrlId) {
-        if (TargetPlayerId != targetId || controllerId != ctrlId) {
-            Debug.Log($"[EnemySync] SetTargetAndController on '{enemyName}': Target = {targetId}, Controller = {ctrlId}");
-        }
+        if (TargetPlayerId == targetId && controllerId == ctrlId) return;
+
+        Debug.Log($"[EnemySync] SetTargetAndController on '{enemyName}': Target = {targetId}, Controller = {ctrlId}");
         SetTargetAndControllerLocal(targetId, ctrlId);
 
         if (IsHazardOrSummonOrProjectile() && !isBoss) {
@@ -754,12 +1125,13 @@ public class EnemyAvatar : MonoBehaviour {
     }
 
     public void UpdatePosition(Vector3 pos) {
-        targetPosition = new Vector3(pos.x, pos.y, transform.position.z);
+        targetPosition = pos;
         noRespondCounter = 0f;
+        lastPosUpdateReceivedTime = Time.time;
     }
 
     public void SendAnimation(string clipName) {
-        if (TargetPlayerId == ushort.MaxValue && !isBoss) return;
+        if (TargetPlayerId == ushort.MaxValue && !isBoss && !IsHazardOrSummonOrProjectile()) return;
 
         var packet = new EnemyAnimationPacket {
             EnemyName = enemyName,
@@ -770,75 +1142,28 @@ public class EnemyAvatar : MonoBehaviour {
 
     public static bool IsProjectileOrSpawn(GameObject projectile, bool isBossContext = false) {
         if (projectile == null) return false;
+        if (IsBackgroundOrAmbientObject(projectile)) return false;
+        if (IsHazardOrDamageOrTelegraph(projectile)) return true;
 
         string rawName = projectile.name.ToLower();
 
         // 1. Explicit exclusion list for pure visual, audio, or particle effects
         if (rawName.Contains("particle") || rawName.Contains("hit effect") || rawName.Contains("spatter") ||
-            rawName.Contains("dust") || rawName.Contains("flash") || rawName.Contains("slash") ||
-            rawName.Contains("thunk") || rawName.Contains("audio") || rawName.Contains("sound") ||
+            rawName.Contains("dust") || rawName.Contains("thunk") || rawName.Contains("audio") || rawName.Contains("sound") ||
             rawName.Contains("impact") || rawName.Contains("smoke") || rawName.Contains("puff") ||
             rawName.Contains("spark") || rawName.Contains("shatter")) {
             return false;
         }
 
-        // 2. Boss or active boss context
-        if (isBossContext || (ClientAddon.Instance?.GetActiveBoss() != null)) {
-            return true;
+        // DO NOT track the boss itself or objects whose base name matches the main boss's name!
+        string baseNameCheck = ClientAddon.GetPrefabNameFromName(projectile.name);
+        var activeBoss = ClientAddon.Instance?.GetActiveBoss();
+        if (activeBoss != null && (baseNameCheck == activeBoss.enemyName || baseNameCheck == ClientAddon.GetPrefabNameFromName(activeBoss.enemyName))) {
+            return false;
         }
 
-        // 3. HealthManager check (minions, summons, breakable hazards, secondary enemies)
-        if (projectile.GetComponentInChildren<HealthManager>(true) != null) {
-            return true;
-        }
-
-        // 4. Explicit keyword entries check
-        bool explicitMatch = rawName.Contains("summon") || rawName.Contains("minion") || rawName.Contains("rock") ||
-                            rawName.Contains("stalactite") || rawName.Contains("spike") || rawName.Contains("hazard") ||
-                            rawName.Contains("blob") || rawName.Contains("beam") || rawName.Contains("laser") ||
-                            rawName.Contains("fire") || rawName.Contains("flame") || rawName.Contains("acid") ||
-                            rawName.Contains("pillar") || rawName.Contains("crystal") || rawName.Contains("orb") ||
-                            rawName.Contains("projectile") || rawName.Contains("wave") || rawName.Contains("thorn") ||
-                            rawName.Contains("drip") || rawName.Contains("spear") || rawName.Contains("claw") ||
-                            rawName.Contains("stun") || rawName.Contains("daze") || rawName.Contains("ring") || rawName.Contains("confus") ||
-                            rawName.Contains("spit") || rawName.Contains("shot") || rawName.Contains("bullet") || rawName.Contains("goo") ||
-                            rawName.Contains("bomb") || rawName.Contains("ball") || rawName.Contains("spore") || rawName.Contains("venom") ||
-                            rawName.Contains("slime") || rawName.Contains("mud") || rawName.Contains("grub") || rawName.Contains("fly") ||
-                            rawName.Contains("hatchling") || rawName.Contains("dirt") || rawName.Contains("proj") || rawName.Contains("attack");
-        if (explicitMatch) return true;
-
-        // 5. Dynamic Component & Behavioral Inspection:
-        // A) DamageHero component check (standard Hollow Knight hero damaging script)
-        var damageHero = projectile.GetComponentInChildren<DamageHero>(true);
-        if (damageHero != null) return true;
-
-        // B) Check for any MonoBehaviour with "damage", "hazard", or "projectile" in component type name
-        foreach (var comp in projectile.GetComponentsInChildren<MonoBehaviour>(true)) {
-            if (comp == null) continue;
-            string compTypeName = comp.GetType().Name.ToLower();
-            if (compTypeName.Contains("damage") || compTypeName.Contains("hazard") || compTypeName.Contains("projectile") ||
-                compTypeName.Contains("spawner") || compTypeName.Contains("minion") || compTypeName.Contains("summon")) {
-                return true;
-            }
-        }
-
-        // C) Collider2D (Trigger or Enemy/Projectile layer) + Rigidbody2D or PlayMakerFSM check
-        var col = projectile.GetComponentInChildren<Collider2D>(true);
-        if (col != null) {
-            bool isTrigger = col.isTrigger;
-            int layer = col.gameObject.layer;
-            bool isEnemyOrProjLayer = (layer == 11 || layer == 17 || layer == 22 || layer == 13 || layer == 14);
-
-            var rb = projectile.GetComponentInChildren<Rigidbody2D>(true);
-            bool hasMovement = (rb != null && (rb.bodyType != RigidbodyType2D.Static || rb.linearVelocity.sqrMagnitude > 0.001f));
-
-            var fsm = projectile.GetComponentInChildren<PlayMakerFSM>(true);
-            bool hasFsm = (fsm != null);
-
-            if ((isTrigger || isEnemyOrProjLayer) && (hasMovement || hasFsm)) {
-                return true;
-            }
-        }
+        if (isBossContext) return true;
+        if (projectile.GetComponentInChildren<HealthManager>(true) != null) return true;
 
         return false;
     }
@@ -855,7 +1180,7 @@ public class EnemyAvatar : MonoBehaviour {
         var projRb = projectile.GetComponent<Rigidbody2D>();
         var vel = projRb != null ? projRb.linearVelocity : Vector2.zero;
 
-        ushort assignedControllerId = controllerId != ushort.MaxValue ? controllerId : (ClientAddon.Instance != null ? ClientAddon.Instance.LocalPlayerId : (ushort)0);
+        ushort assignedControllerId = controllerId != ushort.MaxValue ? controllerId : (ClientAddon.Instance != null && ClientAddon.Instance.LocalPlayerId != ushort.MaxValue ? ClientAddon.Instance.LocalPlayerId : ushort.MaxValue);
         ushort assignedTargetPlayerId = TargetPlayerId != ushort.MaxValue ? TargetPlayerId : assignedControllerId;
 
         projectileCounter++;
@@ -883,12 +1208,17 @@ public class EnemyAvatar : MonoBehaviour {
 
         Debug.Log($"[EnemySync] Spawner enemy '{enemyName}' spawned projectile/minion '{uniqueName}' at {projectile.transform.position}");
 
+        var animator = projectile.GetComponent<tk2dSpriteAnimator>() ?? projectile.GetComponentInChildren<tk2dSpriteAnimator>(true);
+        string currentClip = animator != null && animator.CurrentClip != null ? animator.CurrentClip.name : string.Empty;
+
         var packet = new SpawnProjectilePacket {
             PrefabName = baseName,
             UniqueName = uniqueName,
             Position = new SSMP.Math.Vector2(projectile.transform.position.x, projectile.transform.position.y),
             Rotation = new SSMP.Math.Vector3(projectile.transform.eulerAngles.x, projectile.transform.eulerAngles.y, projectile.transform.eulerAngles.z),
-            Velocity = new SSMP.Math.Vector2(vel.x, vel.y)
+            Velocity = new SSMP.Math.Vector2(vel.x, vel.y),
+            ScaleX = projectile.transform.localScale.x,
+            ClipName = currentClip
         };
         ClientAddon.Instance?.SendPacket(EnemySyncPacketId.SpawnProjectile, packet);
     }
@@ -905,11 +1235,6 @@ public class EnemyAvatar : MonoBehaviour {
     }
 
     public void SetFsmState(string fsmKey, string stateName, Vector2? pos = null, float? scaleX = null) {
-        if (fsmKey.StartsWith("scene:")) {
-            ApplyExternalFsmState(fsmKey, stateName, pos, scaleX);
-            return;
-        }
-
         if (!isController && pos.HasValue && IsHazardOrSummonOrProjectile()) {
             Vector3 newPos = new Vector3(pos.Value.x, pos.Value.y, transform.position.z);
             transform.position = newPos;
@@ -926,126 +1251,73 @@ public class EnemyAvatar : MonoBehaviour {
             transform.localScale = new Vector3(scaleX.Value, ls.y, ls.z);
         }
 
-        if (!fsmsCached) CacheFSMs();
+        if (!fsmsCached || fsms == null || fsms.Length == 0) CacheFSMs();
 
-        foreach (var fsm in fsms) {
-            if (fsm != null && fsm.Fsm != null) {
-                string currentKey = GetRelativePath(fsm.transform, transform) + ":" + fsm.FsmName;
-                if (currentKey == fsmKey || fsm.FsmName == fsmKey) {
-                    lastSentFsmStates[currentKey] = stateName;
-                    string currentState = fsm.Fsm.ActiveStateName;
+        bool applied = false;
+        void TryApplyState(PlayMakerFSM fsm) {
+            if (fsm == null || fsm.Fsm == null) return;
+            string relPath = GetRelativePath(fsm.transform, transform);
+            string currentKey = relPath + ":" + fsm.FsmName;
+            bool keyMatches = currentKey == fsmKey || 
+                              fsm.FsmName == fsmKey || 
+                              (fsmKey.StartsWith(":") && fsmKey.Substring(1) == fsm.FsmName) ||
+                              (fsmKey.Contains(":") && fsmKey.EndsWith(":" + fsm.FsmName));
 
-                    if (fsmKey == ":Control" || fsmKey.EndsWith(":Control")) {
-                        puppetControlFsmState = stateName;
-                    }
+            if (keyMatches) {
+                lastSentFsmStates[currentKey] = stateName;
+                string currentState = fsm.Fsm.ActiveStateName;
 
-                    if (pos.HasValue && fsm.transform != transform) {
-                        Vector3 childPos = new Vector3(pos.Value.x, pos.Value.y, fsm.transform.position.z);
-                        fsm.transform.position = childPos;
-                        if (fsm.TryGetComponent<Rigidbody2D>(out var childRb)) {
-                            childRb.position = new Vector2(pos.Value.x, pos.Value.y);
-                        }
-                    }
-
-                    Patch_FsmEnterState.IsRemoteExecuting = true;
-                    try {
-                        fsm.Fsm.SetState(stateName);
-                    } catch (Exception ex) {
-                        Debug.LogWarning($"[EnemySync] Ignored exception forcing FSM '{fsmKey}' on '{enemyName}' to state '{stateName}': {ex.Message}");
-                    } finally {
-                        Patch_FsmEnterState.IsRemoteExecuting = false;
-                    }
-                    return;
+                if (fsmKey == ":Control" || fsmKey.EndsWith(":Control")) {
+                    puppetControlFsmState = stateName;
                 }
-            }
-        }
-    }
 
-    private GameObject? FindIncludingInactive(string scenePath) {
-        if (string.IsNullOrEmpty(scenePath)) return null;
-
-        string[] parts = scenePath.Split('/');
-        if (parts.Length == 0) return null;
-
-        var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
-        if (scene.IsValid()) {
-            var rootObjects = scene.GetRootGameObjects();
-            foreach (var root in rootObjects) {
-                if (root != null && root.name == parts[0]) {
-                    var current = root.transform;
-                    bool found = true;
-                    for (int i = 1; i < parts.Length; i++) {
-                        var child = current.Find(parts[i]);
-                        if (child == null) {
-                            found = false;
-                            break;
-                        }
-                        current = child;
-                    }
-                    if (found) {
-                        return current.gameObject;
+                if (pos.HasValue && fsm.transform != transform) {
+                    Vector3 childPos = new Vector3(pos.Value.x, pos.Value.y, fsm.transform.position.z);
+                    fsm.transform.position = childPos;
+                    if (fsm.TryGetComponent<Rigidbody2D>(out var childRb)) {
+                        childRb.position = new Vector2(pos.Value.x, pos.Value.y);
                     }
                 }
-            }
-        }
-        return BossSyncManager.FindGameObjectByScenePath(scenePath);
-    }
 
-    private void ApplyExternalFsmState(string fsmKey, string stateName, Vector2? pos = null, float? scaleX = null) {
-        var parts = fsmKey.Split(new[] { ':' }, 3);
-        if (parts.Length < 3) return;
-        string scenePath = parts[1];
-        string fsmName = parts[2];
-
-        PlayMakerFSM? targetFsm = null;
-        if (TrackedExternalFsms.TryGetValue(fsmKey, out var cachedFsm) && cachedFsm != null && cachedFsm.Fsm != null) {
-            targetFsm = cachedFsm;
-        } else {
-            var go = FindIncludingInactive(scenePath);
-            if (go != null) {
-                foreach (var fsm in go.GetComponents<PlayMakerFSM>()) {
-                    if (fsm != null && fsm.Fsm != null && fsm.FsmName == fsmName) {
-                        targetFsm = fsm;
-                        TrackedExternalFsms[fsmKey] = fsm;
-                        break;
+                bool isNormalEnemy = !isBoss && !IsHazardOrSummonOrProjectile();
+                if (isNormalEnemy) {
+                    string lowerState = stateName.ToLower();
+                    bool isCriticalState = lowerState.Contains("stun") || lowerState.Contains("stagger") ||
+                                           lowerState.Contains("die") || lowerState.Contains("death") ||
+                                           lowerState.Contains("daze") || lowerState.Contains("knockback");
+                    if (!isCriticalState && fsm.enabled && !string.IsNullOrEmpty(currentState)) {
+                        applied = true;
+                        return;
                     }
+                }
+
+                Patch_FsmEnterState.IsRemoteExecuting = true;
+                try {
+                    fsm.enabled = true;
+                    fsm.Fsm.SetState(stateName);
+                    applied = true;
+                } catch (Exception ex) {
+                    Debug.LogWarning($"[EnemySync] Ignored exception forcing FSM '{fsmKey}' on '{enemyName}' to state '{stateName}': {ex.Message}");
+                } finally {
+                    Patch_FsmEnterState.IsRemoteExecuting = false;
                 }
             }
         }
 
-        if (targetFsm != null) {
-            var targetGo = targetFsm.gameObject;
-            if (pos.HasValue && targetGo != null) {
-                Vector3 newPos = new Vector3(pos.Value.x, pos.Value.y, targetGo.transform.position.z);
-                targetGo.transform.position = newPos;
-                if (targetGo.TryGetComponent<Rigidbody2D>(out var rbody)) {
-                    rbody.position = new Vector2(pos.Value.x, pos.Value.y);
-                    rbody.linearVelocity = Vector2.zero;
+        if (fsms != null) {
+            foreach (var fsm in fsms) {
+                TryApplyState(fsm);
+                if (applied) return;
+            }
+        }
+
+        if (!applied) {
+            CacheFSMs();
+            if (fsms != null) {
+                foreach (var fsm in fsms) {
+                    TryApplyState(fsm);
+                    if (applied) return;
                 }
-
-
-            }
-            if (scaleX.HasValue && targetGo != null) {
-                var ls = targetGo.transform.localScale;
-                targetGo.transform.localScale = new Vector3(scaleX.Value, ls.y, ls.z);
-            }
-
-            if (targetGo != null && (stateName.Contains("Antic") || stateName.Contains("Telegraph") || stateName.Contains("Warning") || stateName.Contains("Pause") || stateName.Contains("Summon") || stateName.Contains("Spawn") || stateName.Contains("Appear") || stateName.Contains("Activate") || stateName.Contains("Init") || stateName.Contains("Start") || stateName.Contains("Roar") || stateName.Contains("Burst"))) {
-                targetGo.SetActive(true);
-                foreach (var tr in targetGo.GetComponentsInChildren<Transform>(true)) {
-                    if (tr != null) {
-                        tr.gameObject.SetActive(true);
-                    }
-                }
-            }
-
-            Patch_FsmEnterState.IsRemoteExecuting = true;
-            try {
-                targetFsm.Fsm.SetState(stateName);
-            } catch (Exception ex) {
-                Debug.LogWarning($"[EnemySync] Ignored exception forcing external FSM '{fsmKey}' on '{targetGo?.name}' to state '{stateName}': {ex.Message}");
-            } finally {
-                Patch_FsmEnterState.IsRemoteExecuting = false;
             }
         }
     }
@@ -1078,85 +1350,6 @@ public class EnemyAvatar : MonoBehaviour {
                 ScaleX = fsm.gameObject.transform.localScale.x
             };
             ClientAddon.Instance.SendPacket(EnemySyncPacketId.EnemyFsmState, packet);
-        }
-
-        foreach (var kvp in TrackedExternalFsms) {
-            var fsm = kvp.Value;
-            if (fsm == null || fsm.Fsm == null || fsm.gameObject == null) continue;
-            string stateName = fsm.Fsm.ActiveStateName;
-            if (string.IsNullOrEmpty(stateName)) continue;
-
-            if (stateName == "Land" || stateName == "Idle" || stateName == "End" || stateName == "Dormant" || stateName == "Destroy") continue;
-
-            lastSentFsmStates[kvp.Key] = stateName;
-            var extPos = fsm.gameObject.transform.position;
-            var packet = new EnemyFsmStatePacket {
-                EnemyName = enemyName,
-                FsmName = kvp.Key,
-                StateName = stateName,
-                Position = new SSMP.Math.Vector2(extPos.x, extPos.y),
-                ScaleX = fsm.gameObject.transform.localScale.x
-            };
-            ClientAddon.Instance.SendPacket(EnemySyncPacketId.EnemyFsmState, packet);
-        }
-    }
-
-    public void SendChildStates() {
-        if (!isController) return;
-
-        if (Time.time - lastChildStateSendTime < 0.25f) return;
-
-        var csv = GetInactiveChildrenCsv();
-        if (csv == lastSentInactiveCsv) return;
-
-        lastSentInactiveCsv = csv;
-        lastChildStateSendTime = Time.time;
-
-        var packet = new EnemyChildStatesPacket {
-            EnemyName = enemyName,
-            InactiveChildren = csv
-        };
-        ClientAddon.Instance?.SendPacket(EnemySyncPacketId.EnemyChildStates, packet);
-    }
-
-    public string GetInactiveChildrenCsv() {
-        var inactivePaths = new List<string>();
-        GetInactiveChildPathsRecursive(transform, "", inactivePaths);
-        return string.Join(",", inactivePaths);
-    }
-
-    private void GetInactiveChildPathsRecursive(Transform t, string parentPath, List<string> inactivePaths) {
-        for (int i = 0; i < t.childCount; i++) {
-            var child = t.GetChild(i);
-            string childPath = string.IsNullOrEmpty(parentPath) ? child.name : parentPath + "/" + child.name;
-            if (!child.gameObject.activeSelf) {
-                inactivePaths.Add(childPath);
-            }
-            GetInactiveChildPathsRecursive(child, childPath, inactivePaths);
-        }
-    }
-
-    public void ApplyChildActiveStates(string inactiveChildrenCsv) {
-        var inactiveSet = new HashSet<string>();
-        if (!string.IsNullOrEmpty(inactiveChildrenCsv)) {
-            var paths = inactiveChildrenCsv.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
-            foreach (var p in paths) {
-                inactiveSet.Add(p.Trim());
-            }
-        }
-        SetChildStatesRecursive(transform, "", inactiveSet);
-    }
-
-    private void SetChildStatesRecursive(Transform t, string parentPath, HashSet<string> inactiveSet) {
-        for (int i = 0; i < t.childCount; i++) {
-            var child = t.GetChild(i);
-            string childPath = string.IsNullOrEmpty(parentPath) ? child.name : parentPath + "/" + child.name;
-
-            bool shouldBeActive = !inactiveSet.Contains(childPath);
-            if (child.gameObject.activeSelf != shouldBeActive) {
-                child.gameObject.SetActive(shouldBeActive);
-            }
-            SetChildStatesRecursive(child, childPath, inactiveSet);
         }
     }
 
@@ -1197,9 +1390,17 @@ public class EnemyAvatar : MonoBehaviour {
         }
 
         if (isFarAway && TargetPlayerId == ushort.MaxValue) {
-            // FOV-only position controller moved > 20u away with no combat target: release control so others can take position control
-            ReleaseControl();
-            return;
+            bool playerNearby = false;
+            foreach (var p in ClientAddon.Instance.GetPlayersInScene()) {
+                if (p.PlayerObject != null && Vector3.Distance(transform.position, p.PlayerObject.transform.position) <= 25.0f) {
+                    playerNearby = true;
+                    break;
+                }
+            }
+            if (!playerNearby) {
+                ReleaseControl();
+                return;
+            }
         }
     }
 

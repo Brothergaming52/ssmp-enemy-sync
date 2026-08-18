@@ -6,6 +6,11 @@ namespace EnemySyncing.Components;
 public class EnemyHitHandler : MonoBehaviour {
     private HealthManager? hm;
     public bool DoNotSend = false;
+    /// <summary>
+    /// When true, the next HP change detected in Update() will NOT send an EnemyHpPacket
+    /// because HandleEnemyTakeDamage already sent one. Reset after one suppression.
+    /// </summary>
+    public bool SuppressNextHpSync = false;
     private EnemyAvatar? ea;
     private int lastHp;
 
@@ -38,8 +43,17 @@ public class EnemyHitHandler : MonoBehaviour {
         if (ea != null && ea.isController) {
             if (hm.hp != lastHp) {
                 lastHp = hm.hp;
+
+                // If HandleEnemyTakeDamage already sent the HP packet for this change,
+                // skip the duplicate send.
+                if (SuppressNextHpSync) {
+                    SuppressNextHpSync = false;
+                    return;
+                }
+
+                string nameKey = (ea != null && !string.IsNullOrEmpty(ea.enemyName)) ? ea.enemyName : Boss.BossSyncManager.GetFullScenePath(transform);
                 var hpPacket = new EnemyHpPacket {
-                    EnemyName = !string.IsNullOrEmpty(ea.enemyName) ? ea.enemyName : gameObject.name,
+                    EnemyName = nameKey,
                     Hp = hm.hp
                 };
                 ClientAddon.Instance?.SendPacket(EnemySyncPacketId.EnemyHp, hpPacket);
@@ -51,7 +65,7 @@ public class EnemyHitHandler : MonoBehaviour {
         if (hm == null) return;
 
         if (!DoNotSend) {
-            string targetName = (ea != null && !string.IsNullOrEmpty(ea.enemyName)) ? ea.enemyName : gameObject.name;
+            string targetName = (ea != null && !string.IsNullOrEmpty(ea.enemyName)) ? ea.enemyName : Boss.BossSyncManager.GetFullScenePath(transform);
             var dmgPacket = new EnemyTakeDamagePacket {
                 EnemyName = targetName,
                 AttackerPlayerId = ClientAddon.Instance?.LocalPlayerId ?? ushort.MaxValue,

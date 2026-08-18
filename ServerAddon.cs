@@ -12,7 +12,7 @@ public class ServerAddon : SSMP.Api.Server.ServerAddon {
     public static ServerAddon? Instance { get; private set; }
 
     protected override string Name => "EnemySyncingAddon";
-    protected override string Version => "1.0.0";
+    protected override string Version => "1.0.1";
     public override bool NeedsNetwork => true;
     public override uint ApiVersion => 1;
 
@@ -21,6 +21,7 @@ public class ServerAddon : SSMP.Api.Server.ServerAddon {
 
     private readonly HashSet<string> _knownBosses = new HashSet<string>();
     private readonly Dictionary<string, HashSet<ushort>> _bossSubscriptions = new Dictionary<string, HashSet<ushort>>();
+    private readonly Dictionary<string, ushort> _sceneOwners = new Dictionary<string, ushort>();
 
     public override void Initialize(IServerApi serverApi) {
         Instance = this;
@@ -37,18 +38,88 @@ public class ServerAddon : SSMP.Api.Server.ServerAddon {
         receiver.RegisterPacketHandler<EnemyDiePacket>(EnemySyncPacketId.EnemyDie, (id, p) => ForwardToScene(id, EnemySyncPacketId.EnemyDie, p));
         receiver.RegisterPacketHandler<SpawnProjectilePacket>(EnemySyncPacketId.SpawnProjectile, (id, p) => ForwardToScene(id, EnemySyncPacketId.SpawnProjectile, p));
         receiver.RegisterPacketHandler<EnemyFsmStatePacket>(EnemySyncPacketId.EnemyFsmState, (id, p) => ForwardToScene(id, EnemySyncPacketId.EnemyFsmState, p));
-        receiver.RegisterPacketHandler<EnemyChildStatesPacket>(EnemySyncPacketId.EnemyChildStates, (id, p) => ForwardToScene(id, EnemySyncPacketId.EnemyChildStates, p));
         receiver.RegisterPacketHandler<RequestPlayerIdPacket>(EnemySyncPacketId.RequestPlayerId, HandleRequestPlayerId);
         receiver.RegisterPacketHandler<BossSyncRequestPacket>(EnemySyncPacketId.BossSyncRequest, HandleBossSyncRequest);
         receiver.RegisterPacketHandler<PlayerCocoonPacket>(EnemySyncPacketId.PlayerCocoon, (id, p) => ForwardToScene(id, EnemySyncPacketId.PlayerCocoon, p));
         receiver.RegisterPacketHandler<CocoonDamagePacket>(EnemySyncPacketId.CocoonDamage, (id, p) => ForwardToScene(id, EnemySyncPacketId.CocoonDamage, p));
+        receiver.RegisterPacketHandler<VerifyEnemyDieRequestPacket>(EnemySyncPacketId.VerifyEnemyDieRequest, HandleVerifyEnemyDieRequest);
+
+        serverApi.ServerManager.PlayerEnterSceneEvent += OnPlayerEnterScene;
+        serverApi.ServerManager.PlayerLeaveSceneEvent += OnPlayerLeaveScene;
+    }
+
+    private void OnPlayerEnterScene(IServerPlayer player) {
+        if (player == null || string.IsNullOrEmpty(player.CurrentScene)) return;
+        UpdateSceneOwner(player.CurrentScene);
+    }
+
+    private void OnPlayerLeaveScene(IServerPlayer player) {
+        if (player == null || string.IsNullOrEmpty(player.CurrentScene)) return;
+        UpdateSceneOwner(player.CurrentScene);
+    }
+
+    public ushort GetSceneOwner(string sceneName) {
+        if (string.IsNullOrEmpty(sceneName) || _serverApi == null) return ushort.MaxValue;
+
+        var playersInScene = new List<IServerPlayer>();
+        foreach (var p in _serverApi.ServerManager.Players) {
+            if (p.CurrentScene == sceneName) {
+                playersInScene.Add(p);
+            }
+        }
+
+        if (playersInScene.Count == 0) {
+            _sceneOwners.Remove(sceneName);
+            return ushort.MaxValue;
+        }
+
+        if (_sceneOwners.TryGetValue(sceneName, out var currentOwner)) {
+            if (playersInScene.Exists(p => p.Id == currentOwner)) {
+                return currentOwner;
+            }
+        }
+
+        // Scene Owner is strictly defined as the first player in scene (lowest ID among current scene occupants)
+        playersInScene.Sort((a, b) => a.Id.CompareTo(b.Id));
+        ushort newOwner = playersInScene[0].Id;
+        _sceneOwners[sceneName] = newOwner;
+
+        var notifyPacket = new SceneOwnerNotifyPacket { SceneOwnerId = newOwner };
+        var recipientIds = playersInScene.ConvertAll(p => p.Id).ToArray();
+        _serverSender?.SendSingleData(EnemySyncPacketId.SceneOwnerNotify, notifyPacket, recipientIds);
+
+        Logger.Info($"[EnemySync] Assigned player {newOwner} as Scene Owner for '{sceneName}'");
+        return newOwner;
+    }
+
+    private void UpdateSceneOwner(string sceneName) {
+        GetSceneOwner(sceneName);
+    }
+
+    private void HandleVerifyEnemyDieRequest(ushort senderId, VerifyEnemyDieRequestPacket packet) {
+        if (_serverApi == null || _serverSender == null) return;
+        var senderPlayer = _serverApi.ServerManager.GetPlayer(senderId);
+        if (senderPlayer == null) return;
+
+        ushort ownerId = GetSceneOwner(senderPlayer.CurrentScene);
+        packet.RequesterPlayerId = senderId;
+
+        if (ownerId != ushort.MaxValue) {
+            Logger.Info($"[EnemySync] Forwarding death verification request for '{packet.EnemyName}' from player {senderId} to Scene Owner {ownerId}");
+            _serverSender.SendSingleData(EnemySyncPacketId.VerifyEnemyDieRequest, packet, ownerId);
+        }
     }
 
     private void HandleRequestPlayerId(ushort senderId, RequestPlayerIdPacket packet) {
-        if (_serverSender == null) return;
-        var reply = new PlayerIdNotifyPacket { PlayerId = senderId };
+        if (_serverSender == null || _serverApi == null) return;
+        var reply = new PlayerIdNotifyPacket { AssignedPlayerId = senderId };
         _serverSender.SendSingleData(EnemySyncPacketId.PlayerIdNotify, reply, senderId);
         Logger.Info($"[EnemySync] Sent player ID notification {senderId} to client");
+
+        var senderPlayer = _serverApi.ServerManager.GetPlayer(senderId);
+        if (senderPlayer != null && !string.IsNullOrEmpty(senderPlayer.CurrentScene)) {
+            UpdateSceneOwner(senderPlayer.CurrentScene);
+        }
     }
 
     private void HandleBossSyncRequest(ushort senderId, BossSyncRequestPacket packet) {
@@ -89,10 +160,11 @@ public class ServerAddon : SSMP.Api.Server.ServerAddon {
             EnemySyncPacketId.RequestPlayerId => new RequestPlayerIdPacket(),
             EnemySyncPacketId.PlayerIdNotify => new PlayerIdNotifyPacket(),
             EnemySyncPacketId.EnemyFsmState => new EnemyFsmStatePacket(),
-            EnemySyncPacketId.EnemyChildStates => new EnemyChildStatesPacket(),
             EnemySyncPacketId.BossSyncRequest => new BossSyncRequestPacket(),
             EnemySyncPacketId.PlayerCocoon => new PlayerCocoonPacket(),
             EnemySyncPacketId.CocoonDamage => new CocoonDamagePacket(),
+            EnemySyncPacketId.SceneOwnerNotify => new SceneOwnerNotifyPacket(),
+            EnemySyncPacketId.VerifyEnemyDieRequest => new VerifyEnemyDieRequestPacket(),
             _ => throw new ArgumentException("Unknown packet ID")
         };
     }
