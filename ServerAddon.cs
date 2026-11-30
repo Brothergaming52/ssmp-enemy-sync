@@ -1,12 +1,12 @@
 using System;
 using System.Diagnostics;
-using EnemySyncing.Protocol;
-using EnemySyncing.Server;
+using EnemySyncRevamped.Protocol;
+using EnemySyncRevamped.Server;
 using SSMP.Api.Server;
 using SSMP.Api.Server.Networking;
 using SSMP.Networking.Packet;
 
-namespace EnemySyncing;
+namespace EnemySyncRevamped;
 
 /// <summary>
 /// SSMP server addon. Runs wherever the server runs (inside the host's game when hosting) and

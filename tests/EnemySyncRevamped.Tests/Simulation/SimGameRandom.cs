@@ -1,6 +1,6 @@
-using EnemySyncing.Core.Client;
+using EnemySyncRevamped.Core.Client;
 
-namespace EnemySyncing.Tests.Simulation;
+namespace EnemySyncRevamped.Tests.Simulation;
 
 /// <summary>
 /// The fake game's shared random generator, like UnityEngine.Random: one global sequence that the

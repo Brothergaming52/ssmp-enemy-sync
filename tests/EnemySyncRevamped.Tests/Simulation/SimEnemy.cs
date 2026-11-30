@@ -1,11 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using EnemySyncing.Core;
-using EnemySyncing.Core.Client;
-using EnemySyncing.Protocol;
+using EnemySyncRevamped.Core;
+using EnemySyncRevamped.Core.Client;
+using EnemySyncRevamped.Protocol;
 
-namespace EnemySyncing.Tests.Simulation;
+namespace EnemySyncRevamped.Tests.Simulation;
 
 public enum EnemyKind {
     /// <summary>Sleeps until the hero comes close, roars, then attacks; special death sequence with a reward.</summary>

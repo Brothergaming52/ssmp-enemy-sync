@@ -1,9 +1,9 @@
 using System;
-using EnemySyncing.Client;
+using EnemySyncRevamped.Client;
 using GlobalEnums;
 using HarmonyLib;
 
-namespace EnemySyncing.Patches;
+namespace EnemySyncRevamped.Patches;
 
 /// <summary>A lethal hit with a teammate standing turns the player into a cocoon instead of killing them.</summary>
 [HarmonyPatch(typeof(PlayerData), nameof(PlayerData.TakeHealth))]

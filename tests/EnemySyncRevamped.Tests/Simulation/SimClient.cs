@@ -1,11 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using EnemySyncing.Core.Client;
-using EnemySyncing.Protocol;
+using EnemySyncRevamped.Core.Client;
+using EnemySyncRevamped.Protocol;
 using SSMP.Networking.Packet;
 
-namespace EnemySyncing.Tests.Simulation;
+namespace EnemySyncRevamped.Tests.Simulation;
 
 /// <summary>
 /// One simulated player's game: the real <see cref="EnemySyncClient"/> and <see cref="CocoonCore"/>,

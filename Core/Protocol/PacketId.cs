@@ -1,4 +1,4 @@
-namespace EnemySyncing.Protocol;
+namespace EnemySyncRevamped.Protocol;
 
 /// <summary>
 /// Addon packet IDs. Every packet is sent as a collection (SendCollectionData) so several

@@ -1,7 +1,7 @@
 using System;
-using EnemySyncing.Core.Client;
+using EnemySyncRevamped.Core.Client;
 
-namespace EnemySyncing.Tests.Simulation;
+namespace EnemySyncRevamped.Tests.Simulation;
 
 /// <summary>
 /// A fake Hornet. Health changes only through the paths the game has (damage, heal, take health),

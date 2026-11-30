@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
-using EnemySyncing.Protocol;
+using EnemySyncRevamped.Protocol;
 
-namespace EnemySyncing.Core.Client;
+namespace EnemySyncRevamped.Core.Client;
 
 /// <summary>One PlayMaker FSM inside an enemy group, with its outgoing stream state.</summary>
 public sealed class FsmSlot {

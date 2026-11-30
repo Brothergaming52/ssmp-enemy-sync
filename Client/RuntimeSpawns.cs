@@ -1,11 +1,11 @@
 using System.Collections.Generic;
-using EnemySyncing.Core;
-using EnemySyncing.Core.Client;
+using EnemySyncRevamped.Core;
+using EnemySyncRevamped.Core.Client;
 using HutongGames.PlayMaker;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace EnemySyncing.Client;
+namespace EnemySyncRevamped.Client;
 
 /// <summary>
 /// Notices enemies the game creates during play and hands them to <see cref="SpawnTracker"/>.

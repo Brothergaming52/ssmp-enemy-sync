@@ -1,11 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using EnemySyncing.Protocol;
-using EnemySyncing.Server;
+using EnemySyncRevamped.Protocol;
+using EnemySyncRevamped.Server;
 using SSMP.Networking.Packet;
 
-namespace EnemySyncing.Tests.Simulation;
+namespace EnemySyncRevamped.Tests.Simulation;
 
 /// <summary>
 /// A simulated multiplayer session: the real <see cref="EnemySyncServer"/>, several clients each

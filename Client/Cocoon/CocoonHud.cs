@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
-namespace EnemySyncing.Client;
+namespace EnemySyncRevamped.Client;
 
 /// <summary>Screen text while downed (health and give-up hint), and a hint when a teammate is down.</summary>
 internal static class CocoonHud {

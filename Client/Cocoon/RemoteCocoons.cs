@@ -1,10 +1,10 @@
 using System.Collections.Generic;
-using EnemySyncing.Core;
-using EnemySyncing.Core.Client;
-using EnemySyncing.Protocol;
+using EnemySyncRevamped.Core;
+using EnemySyncRevamped.Core.Client;
+using EnemySyncRevamped.Protocol;
 using UnityEngine;
 
-namespace EnemySyncing.Client;
+namespace EnemySyncRevamped.Client;
 
 /// <summary>
 /// Cocoons of teammates. The cocoon is a separate object that follows the teammate; it is not

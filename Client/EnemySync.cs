@@ -1,11 +1,11 @@
 using System;
-using EnemySyncing.Core.Client;
-using EnemySyncing.Protocol;
+using EnemySyncRevamped.Core.Client;
+using EnemySyncRevamped.Protocol;
 using SSMP.Networking.Packet;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace EnemySyncing.Client;
+namespace EnemySyncRevamped.Client;
 
 /// <summary>Unity entry point to the client sync logic (<see cref="EnemySyncClient"/>).</summary>
 internal static class EnemySync {
@@ -114,7 +114,7 @@ internal sealed class UnityClientHost : IClientHost {
         if (root.Tag is SyncedEnemy enemy) BossTargeting.Restore(enemy);
     }
 
-    public void Log(string message) => global::EnemySyncing.Client.Log.Info(message);
+    public void Log(string message) => global::EnemySyncRevamped.Client.Log.Info(message);
 
-    public void Verbose(string message) => global::EnemySyncing.Client.Log.Verbose(message);
+    public void Verbose(string message) => global::EnemySyncRevamped.Client.Log.Verbose(message);
 }

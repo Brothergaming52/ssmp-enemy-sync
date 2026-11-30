@@ -1,4 +1,0 @@
-<Solution>
-  <Project Path="EnemySyncing.csproj" />
-  <Project Path="tests/EnemySyncing.Tests/EnemySyncing.Tests.csproj" />
-</Solution>

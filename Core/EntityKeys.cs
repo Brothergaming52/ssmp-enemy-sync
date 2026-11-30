@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace EnemySyncing.Core;
+namespace EnemySyncRevamped.Core;
 
 /// <summary>
 /// Builds stable identifiers for scene-placed enemies. Every client loads the same scene file,

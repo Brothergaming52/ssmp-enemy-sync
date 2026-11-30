@@ -1,9 +1,9 @@
 using System.Linq;
-using EnemySyncing.Core;
+using EnemySyncRevamped.Core;
 using Xunit;
-using static EnemySyncing.Tests.Simulation.Scenarios;
+using static EnemySyncRevamped.Tests.Simulation.Scenarios;
 
-namespace EnemySyncing.Tests.Simulation;
+namespace EnemySyncRevamped.Tests.Simulation;
 
 /// <summary>
 /// The Bell Beast report: the boss must die properly for every player in the room, whoever lands

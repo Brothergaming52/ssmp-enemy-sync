@@ -1,9 +1,9 @@
 using System.Linq;
-using EnemySyncing.Core.Client;
-using EnemySyncing.Tests.Simulation;
+using EnemySyncRevamped.Core.Client;
+using EnemySyncRevamped.Tests.Simulation;
 using Xunit;
 
-namespace EnemySyncing.Tests;
+namespace EnemySyncRevamped.Tests;
 
 public class RandomSyncTests {
     private sealed class NoFsm : IFsmHandle {

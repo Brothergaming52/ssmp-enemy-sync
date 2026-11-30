@@ -1,6 +1,6 @@
 using System;
 
-namespace EnemySyncing.Core;
+namespace EnemySyncRevamped.Core;
 
 public static class CocoonRules {
     /// <summary>A lethal hit becomes a cocoon only if a teammate in the room can still revive.</summary>

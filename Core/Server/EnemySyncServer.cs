@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
-using EnemySyncing.Core;
-using EnemySyncing.Protocol;
+using EnemySyncRevamped.Core;
+using EnemySyncRevamped.Protocol;
 using SSMP.Networking.Packet;
 
-namespace EnemySyncing.Server;
+namespace EnemySyncRevamped.Server;
 
 /// <summary>Sends one packet to one player. Implemented with SSMP's collection sender.</summary>
 public interface IServerOutbox {

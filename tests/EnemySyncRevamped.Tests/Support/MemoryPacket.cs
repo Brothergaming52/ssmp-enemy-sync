@@ -6,7 +6,7 @@ using SSMP.Networking.Packet;
 using Vector2 = SSMP.Math.Vector2;
 using Vector3 = SSMP.Math.Vector3;
 
-namespace EnemySyncing.Tests.Support;
+namespace EnemySyncRevamped.Tests.Support;
 
 /// <summary>In-memory IPacket used to check that every packet reads back exactly what it wrote.</summary>
 public sealed class MemoryPacket : IPacket {

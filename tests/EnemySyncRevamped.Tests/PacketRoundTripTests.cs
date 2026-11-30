@@ -2,13 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using EnemySyncing.Protocol;
-using EnemySyncing.Tests.Support;
+using EnemySyncRevamped.Protocol;
+using EnemySyncRevamped.Tests.Support;
 using SSMP.Networking.Packet;
 using SSMP.Networking.Packet.Data;
 using Xunit;
 
-namespace EnemySyncing.Tests;
+namespace EnemySyncRevamped.Tests;
 
 public class PacketRoundTripTests {
     public static IEnumerable<object[]> AllPacketIds() {

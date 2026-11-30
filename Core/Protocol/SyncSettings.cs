@@ -1,6 +1,6 @@
 using SSMP.Networking.Packet;
 
-namespace EnemySyncing.Protocol;
+namespace EnemySyncRevamped.Protocol;
 
 /// <summary>
 /// Gameplay settings decided by the host (server) and sent to every client on join,

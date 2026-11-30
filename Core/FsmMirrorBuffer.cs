@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace EnemySyncing.Core;
+namespace EnemySyncRevamped.Core;
 
 public readonly struct MirroredState {
     public readonly uint FsmId;

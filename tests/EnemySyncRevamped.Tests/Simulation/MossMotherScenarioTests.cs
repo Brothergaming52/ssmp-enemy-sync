@@ -1,12 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using EnemySyncing.Core;
-using EnemySyncing.Core.Client;
+using EnemySyncRevamped.Core;
+using EnemySyncRevamped.Core.Client;
 using Xunit;
-using static EnemySyncing.Tests.Simulation.Scenarios;
+using static EnemySyncRevamped.Tests.Simulation.Scenarios;
 
-namespace EnemySyncing.Tests.Simulation;
+namespace EnemySyncRevamped.Tests.Simulation;
 
 /// <summary>
 /// The Moss Mother reports: minions not appearing for the second player, hits from invisible

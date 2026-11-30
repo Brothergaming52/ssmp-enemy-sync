@@ -1,9 +1,9 @@
 using System;
-using EnemySyncing.Protocol;
+using EnemySyncRevamped.Protocol;
 using SSMP.Api.Client.Networking;
 using SSMP.Networking.Packet;
 
-namespace EnemySyncing.Client;
+namespace EnemySyncRevamped.Client;
 
 /// <summary>Sends addon packets to the server. Always uses collections, never single data.</summary>
 internal static class Net {

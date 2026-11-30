@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace EnemySyncing.Core.Client;
+namespace EnemySyncRevamped.Core.Client;
 
 /// <summary>The game's shared random number generator (UnityEngine.Random in the real game).</summary>
 public interface IGameRandom {

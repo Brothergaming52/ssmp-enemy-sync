@@ -1,10 +1,10 @@
 using System.Collections.Generic;
-using EnemySyncing.Core.Client;
-using EnemySyncing.Protocol;
+using EnemySyncRevamped.Core.Client;
+using EnemySyncRevamped.Protocol;
 using SSMP.Api.Client;
 using UnityEngine;
 
-namespace EnemySyncing.Client;
+namespace EnemySyncRevamped.Client;
 
 /// <summary>Who is where: the local hero, teammates in the same room and their cocoon status.</summary>
 internal static class Players {

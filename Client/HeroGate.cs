@@ -1,9 +1,9 @@
 using System.Collections.Generic;
-using EnemySyncing.Core.Client;
+using EnemySyncRevamped.Core.Client;
 using HarmonyLib;
 using HutongGames.PlayMaker;
 
-namespace EnemySyncing.Client;
+namespace EnemySyncRevamped.Client;
 
 /// <summary>
 /// Tells whether the code running right now is a copy of an enemy that another player runs, and

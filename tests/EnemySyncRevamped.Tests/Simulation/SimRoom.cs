@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using EnemySyncing.Core;
-using EnemySyncing.Core.Client;
+using EnemySyncRevamped.Core;
+using EnemySyncRevamped.Core.Client;
 
-namespace EnemySyncing.Tests.Simulation;
+namespace EnemySyncRevamped.Tests.Simulation;
 
 /// <summary>A room as designed: its enemies and, optionally, an arena with waves.</summary>
 public sealed class RoomTemplate {

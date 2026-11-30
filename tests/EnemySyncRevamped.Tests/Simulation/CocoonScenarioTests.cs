@@ -1,9 +1,9 @@
-using EnemySyncing.Core;
-using EnemySyncing.Protocol;
+using EnemySyncRevamped.Core;
+using EnemySyncRevamped.Protocol;
 using Xunit;
-using static EnemySyncing.Tests.Simulation.Scenarios;
+using static EnemySyncRevamped.Tests.Simulation.Scenarios;
 
-namespace EnemySyncing.Tests.Simulation;
+namespace EnemySyncRevamped.Tests.Simulation;
 
 /// <summary>
 /// The cocoon reports: wrong health after a revive, players stuck as cocoons after a team wipe,

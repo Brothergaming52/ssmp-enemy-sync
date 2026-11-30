@@ -1,4 +1,4 @@
-namespace EnemySyncing.Core;
+namespace EnemySyncRevamped.Core;
 
 /// <summary>Stable 32-bit FNV-1a hash (identical on every machine and runtime).</summary>
 public static class Fnv1a {

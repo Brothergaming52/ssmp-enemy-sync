@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using EnemySyncing.Core;
+using EnemySyncRevamped.Core;
 
-namespace EnemySyncing.Tests.Simulation;
+namespace EnemySyncRevamped.Tests.Simulation;
 
 /// <summary>Rooms and helpers shared by the simulated scenarios.</summary>
 public static class Scenarios {

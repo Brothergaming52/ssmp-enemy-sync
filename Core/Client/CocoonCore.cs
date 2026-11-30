@@ -1,7 +1,7 @@
 using System;
-using EnemySyncing.Protocol;
+using EnemySyncRevamped.Protocol;
 
-namespace EnemySyncing.Core.Client;
+namespace EnemySyncRevamped.Core.Client;
 
 /// <summary>The local hero, as the cocoon logic sees it.</summary>
 public interface IHeroBody {

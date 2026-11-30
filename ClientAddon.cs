@@ -1,14 +1,14 @@
-using EnemySyncing.Client;
-using EnemySyncing.Protocol;
+using EnemySyncRevamped.Client;
+using EnemySyncRevamped.Protocol;
 using SSMP.Api.Client;
 using UnityEngine;
 
-namespace EnemySyncing;
+namespace EnemySyncRevamped;
 
 /// <summary>SSMP client addon: wires SSMP's networking and player events to the enemy sync.</summary>
 public class ClientAddon : SSMP.Api.Client.ClientAddon {
-    public const string AddonName = "EnemySyncingAddon";
-    public const string AddonVersion = "2.0.0";
+    public const string AddonName = "EnemySyncRevamped";
+    public const string AddonVersion = "1.0.0";
 
     protected override string Name => AddonName;
     protected override string Version => AddonVersion;

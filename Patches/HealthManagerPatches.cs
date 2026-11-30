@@ -1,13 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
-using EnemySyncing.Client;
-using EnemySyncing.Core;
-using EnemySyncing.Protocol;
+using EnemySyncRevamped.Client;
+using EnemySyncRevamped.Core;
+using EnemySyncRevamped.Protocol;
 using HarmonyLib;
 using UnityEngine;
 
-namespace EnemySyncing.Patches;
+namespace EnemySyncRevamped.Patches;
 
 /// <summary>
 /// Every hit on an enemy goes through here; the decision is made by

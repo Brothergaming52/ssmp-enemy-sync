@@ -1,10 +1,10 @@
 using System.Linq;
-using EnemySyncing.Protocol;
-using EnemySyncing.Server;
-using EnemySyncing.Tests.Support;
+using EnemySyncRevamped.Protocol;
+using EnemySyncRevamped.Server;
+using EnemySyncRevamped.Tests.Support;
 using Xunit;
 
-namespace EnemySyncing.Tests;
+namespace EnemySyncRevamped.Tests;
 
 public class ServerStateTests {
     private const string Room = "Bone_East_08";

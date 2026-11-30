@@ -1,7 +1,7 @@
-using EnemySyncing.Core;
+using EnemySyncRevamped.Core;
 using Xunit;
 
-namespace EnemySyncing.Tests;
+namespace EnemySyncRevamped.Tests;
 
 public class CocoonRulesTests {
     [Theory]
@@ -166,6 +166,6 @@ public class SpawnNameTests {
     [InlineData("Bone Beast (Big)", "Bone Beast (Big)")]
     [InlineData("Spawn 2", "Spawn 2")]
     public void PoolAndCloneSuffixes_AreRemoved_SoEveryClientUsesTheSameName(string name, string expected) {
-        Assert.Equal(expected, EnemySyncing.Core.Client.SpawnTracker.NormalizePrefabName(name));
+        Assert.Equal(expected, EnemySyncRevamped.Core.Client.SpawnTracker.NormalizePrefabName(name));
     }
 }

@@ -1,4 +1,4 @@
-namespace EnemySyncing.Core.Client;
+namespace EnemySyncRevamped.Core.Client;
 
 /// <summary>
 /// Makes a copy's "shown" and "hittable" state match the owner's when they stay different for a

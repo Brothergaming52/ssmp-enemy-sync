@@ -1,7 +1,7 @@
-using EnemySyncing.Protocol;
+using EnemySyncRevamped.Protocol;
 using SSMP.Networking.Packet;
 
-namespace EnemySyncing.Core.Client;
+namespace EnemySyncRevamped.Core.Client;
 
 /// <summary>Where an enemy is and how it looks, as sent by its owner.</summary>
 public struct EnemyPose {

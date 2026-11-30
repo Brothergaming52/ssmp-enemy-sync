@@ -1,18 +1,20 @@
 using System;
 using BepInEx;
-using EnemySyncing.Client;
+using EnemySyncRevamped.Client;
 using HarmonyLib;
 
-namespace EnemySyncing;
+namespace EnemySyncRevamped;
 
 /// <summary>
 /// BepInEx entry point: reads the config, applies the game patches and registers the client
 /// and server addons with SSMP (SSMP loads addons later, when the main menu first opens).
 /// </summary>
-[BepInPlugin(Guid, "BasicEnemySync", ClientAddon.AddonVersion)]
+[BepInPlugin(Guid, "Enemy Sync Revamped", ClientAddon.AddonVersion)]
 [BepInDependency("ssmp", BepInDependency.DependencyFlags.HardDependency)]
-public class EnemySyncingPlugin : BaseUnityPlugin {
-    public const string Guid = "bg52.enemysync.ssmp";
+// The original BasicEnemySync: both would patch the same game code. Not loaded together.
+[BepInIncompatibility("bg52.enemysync.ssmp")]
+public class EnemySyncRevampedPlugin : BaseUnityPlugin {
+    public const string Guid = "leanzo.enemysyncrevamped";
 
     private void Awake() {
         Client.Log.Init(Logger);
@@ -34,7 +36,7 @@ public class EnemySyncingPlugin : BaseUnityPlugin {
     private void ApplyPatches() {
         var harmony = new Harmony(Guid);
         int applied = 0, failed = 0;
-        foreach (var type in typeof(EnemySyncingPlugin).Assembly.GetTypes()) {
+        foreach (var type in typeof(EnemySyncRevampedPlugin).Assembly.GetTypes()) {
             if (type.GetCustomAttributes(typeof(HarmonyPatch), false).Length == 0) continue;
             try {
                 harmony.CreateClassProcessor(type).Patch();

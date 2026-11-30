@@ -1,6 +1,6 @@
 using System;
 
-namespace EnemySyncing.Core;
+namespace EnemySyncRevamped.Core;
 
 /// <summary>Co-op difficulty scaling: more players in the room means each hit does less damage.</summary>
 public static class DamageScaling {

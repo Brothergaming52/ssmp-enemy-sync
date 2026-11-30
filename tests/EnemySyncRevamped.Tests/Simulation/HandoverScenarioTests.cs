@@ -1,10 +1,10 @@
 using System.Collections.Generic;
 using System.Linq;
-using EnemySyncing.Core;
+using EnemySyncRevamped.Core;
 using Xunit;
-using static EnemySyncing.Tests.Simulation.Scenarios;
+using static EnemySyncRevamped.Tests.Simulation.Scenarios;
 
-namespace EnemySyncing.Tests.Simulation;
+namespace EnemySyncRevamped.Tests.Simulation;
 
 /// <summary>
 /// Ownership changes hands all the time (pausing, going down, leaving, walking away). A copy that

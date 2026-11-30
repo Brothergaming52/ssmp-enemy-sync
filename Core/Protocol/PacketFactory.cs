@@ -2,7 +2,7 @@ using System;
 using SSMP.Networking.Packet;
 using SSMP.Networking.Packet.Data;
 
-namespace EnemySyncing.Protocol;
+namespace EnemySyncRevamped.Protocol;
 
 /// <summary>
 /// Creates empty receive containers. Because every packet is sent as a collection,

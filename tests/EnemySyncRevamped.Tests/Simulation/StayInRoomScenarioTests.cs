@@ -2,9 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Xunit;
-using static EnemySyncing.Tests.Simulation.Scenarios;
+using static EnemySyncRevamped.Tests.Simulation.Scenarios;
 
-namespace EnemySyncing.Tests.Simulation;
+namespace EnemySyncRevamped.Tests.Simulation;
 
 /// <summary>
 /// Community reports on the original addon: bosses rolling out of the arena, enemies flying

@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-namespace EnemySyncing.Client;
+namespace EnemySyncRevamped.Client;
 
 /// <summary>Drives the per-frame systems. Each one is isolated so a failure in one cannot stop the others.</summary>
 internal sealed class SyncRunner : MonoBehaviour {

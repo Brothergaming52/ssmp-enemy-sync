@@ -1,4 +1,4 @@
-namespace EnemySyncing.Core;
+namespace EnemySyncRevamped.Core;
 
 public enum GroupRole : byte {
     /// <summary>Nobody simulates it for others; every client runs it on its own.</summary>

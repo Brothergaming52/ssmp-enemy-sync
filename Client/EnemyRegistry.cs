@@ -1,11 +1,11 @@
 using System;
 using System.Collections.Generic;
-using EnemySyncing.Core;
-using EnemySyncing.Core.Client;
+using EnemySyncRevamped.Core;
+using EnemySyncRevamped.Core.Client;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace EnemySyncing.Client;
+namespace EnemySyncRevamped.Client;
 
 /// <summary>
 /// Gives every enemy placed in a scene the same ID on every client, at the moment the scene loads

@@ -1,10 +1,10 @@
 using System;
-using EnemySyncing.Client;
-using EnemySyncing.Core.Client;
+using EnemySyncRevamped.Client;
+using EnemySyncRevamped.Core.Client;
 using HarmonyLib;
 using HutongGames.PlayMaker;
 
-namespace EnemySyncing.Patches;
+namespace EnemySyncRevamped.Patches;
 
 /// <summary>Puppet enemies may not change FSM state by themselves (see <see cref="FsmGate"/>).</summary>
 [HarmonyPatch(typeof(Fsm), nameof(Fsm.DoTransition))]

@@ -1,13 +1,13 @@
 using System;
 using System.Collections;
-using EnemySyncing.Core.Client;
-using EnemySyncing.Protocol;
+using EnemySyncRevamped.Core.Client;
+using EnemySyncRevamped.Protocol;
 using GlobalEnums;
 using HarmonyLib;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace EnemySyncing.Client;
+namespace EnemySyncRevamped.Client;
 
 /// <summary>Unity entry point to the local player's downed state (<see cref="CocoonCore"/>).</summary>
 internal static class LocalCocoon {
@@ -73,7 +73,7 @@ internal static class LocalCocoon {
 
         public void ReleaseAllOwnedEnemies() => EnemySync.Client.ReleaseAllOwned();
 
-        public void Log(string message) => global::EnemySyncing.Client.Log.Info(message);
+        public void Log(string message) => global::EnemySyncRevamped.Client.Log.Info(message);
     }
 
     /// <summary>The real hero (HeroController) as seen by <see cref="CocoonCore"/>.</summary>

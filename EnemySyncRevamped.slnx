@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="EnemySyncRevamped.csproj" />
+  <Project Path="tests/EnemySyncRevamped.Tests/EnemySyncRevamped.Tests.csproj" />
+</Solution>

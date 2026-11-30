@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
-using EnemySyncing.Protocol;
+using EnemySyncRevamped.Protocol;
 
-namespace EnemySyncing.Core.Client;
+namespace EnemySyncRevamped.Core.Client;
 
 /// <summary>An enemy the game created during play, waiting to get a network ID.</summary>
 public interface ISpawnedEnemy {

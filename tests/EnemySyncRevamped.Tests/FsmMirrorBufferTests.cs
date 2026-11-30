@@ -1,9 +1,9 @@
 using System.Collections.Generic;
 using System.Linq;
-using EnemySyncing.Core;
+using EnemySyncRevamped.Core;
 using Xunit;
 
-namespace EnemySyncing.Tests;
+namespace EnemySyncRevamped.Tests;
 
 public class FsmMirrorBufferTests {
     private const uint Fsm = 7;

@@ -1,10 +1,10 @@
 using System.Linq;
-using EnemySyncing.Core;
-using EnemySyncing.Core.Client;
+using EnemySyncRevamped.Core;
+using EnemySyncRevamped.Core.Client;
 using Xunit;
-using static EnemySyncing.Tests.Simulation.Scenarios;
+using static EnemySyncRevamped.Tests.Simulation.Scenarios;
 
-namespace EnemySyncing.Tests.Simulation;
+namespace EnemySyncRevamped.Tests.Simulation;
 
 /// <summary>Enemies created during play (a boss summoning minions) are shared like placed ones.</summary>
 public class SummonScenarioTests {

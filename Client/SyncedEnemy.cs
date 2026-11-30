@@ -1,13 +1,13 @@
 using System;
 using System.Collections.Generic;
-using EnemySyncing.Core;
-using EnemySyncing.Core.Client;
-using EnemySyncing.Protocol;
+using EnemySyncRevamped.Core;
+using EnemySyncRevamped.Core.Client;
+using EnemySyncRevamped.Protocol;
 using HarmonyLib;
 using HutongGames.PlayMaker;
 using UnityEngine;
 
-namespace EnemySyncing.Client;
+namespace EnemySyncRevamped.Client;
 
 /// <summary>
 /// Unity side of one synced enemy: gives <see cref="EnemyCore"/> (all the sync rules) access to

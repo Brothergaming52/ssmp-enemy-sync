@@ -1,12 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using EnemySyncing.Protocol;
-using EnemySyncing.Tests.Support;
+using EnemySyncRevamped.Protocol;
+using EnemySyncRevamped.Tests.Support;
 using SSMP.Networking.Packet;
 using SSMP.Networking.Packet.Data;
 
-namespace EnemySyncing.Tests.Simulation;
+namespace EnemySyncRevamped.Tests.Simulation;
 
 /// <summary>Network conditions for a simulation run.</summary>
 public sealed class NetProfile {

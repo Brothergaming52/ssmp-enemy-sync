@@ -1,6 +1,6 @@
 using SSMP.Networking.Packet;
 
-namespace EnemySyncing.Protocol;
+namespace EnemySyncRevamped.Protocol;
 
 /// <summary>Base for packets that SSMP must resend when lost.</summary>
 public abstract class ReliablePacket : IPacketData {

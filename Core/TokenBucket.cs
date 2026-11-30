@@ -1,6 +1,6 @@
 using System;
 
-namespace EnemySyncing.Core;
+namespace EnemySyncRevamped.Core;
 
 /// <summary>Simple rate limiter: allows bursts up to <see cref="Capacity"/>, refilling over time.</summary>
 public sealed class TokenBucket {

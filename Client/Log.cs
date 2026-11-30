@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using BepInEx.Logging;
 
-namespace EnemySyncing.Client;
+namespace EnemySyncRevamped.Client;
 
 /// <summary>Logging through BepInEx, with one-time warnings so per-frame problems cannot flood the log.</summary>
 internal static class Log {

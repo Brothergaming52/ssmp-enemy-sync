@@ -1,9 +1,9 @@
-using EnemySyncing.Client;
+using EnemySyncRevamped.Client;
 using GlobalEnums;
 using HarmonyLib;
 using UnityEngine;
 
-namespace EnemySyncing.Patches;
+namespace EnemySyncRevamped.Patches;
 
 // A copy of an enemy run by another player replays its owner's moves. Grabs, control locks,
 // pushes, silk drains and scripted hits in those moves were aimed at the owner's player, so they

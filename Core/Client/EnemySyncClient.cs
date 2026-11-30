@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
-using EnemySyncing.Protocol;
+using EnemySyncRevamped.Protocol;
 using SSMP.Networking.Packet;
 
-namespace EnemySyncing.Core.Client;
+namespace EnemySyncRevamped.Core.Client;
 
 /// <summary>What the game should do with a hit on an enemy.</summary>
 public readonly struct HitPlan {

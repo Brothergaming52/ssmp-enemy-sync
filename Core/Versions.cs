@@ -1,4 +1,4 @@
-namespace EnemySyncing.Core;
+namespace EnemySyncRevamped.Core;
 
 public static class Versions {
     /// <summary>(epoch, seq) ordering: a newer owner always wins, then the higher sequence number.</summary>

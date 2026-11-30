@@ -1,8 +1,8 @@
 using System;
-using EnemySyncing.Core.Client;
+using EnemySyncRevamped.Core.Client;
 using HutongGames.PlayMaker;
 
-namespace EnemySyncing.Client;
+namespace EnemySyncRevamped.Client;
 
 /// <summary>
 /// Decides whether a PlayMaker transition may happen. Puppet enemies cannot change state by

@@ -1,10 +1,10 @@
 using BepInEx.Configuration;
-using EnemySyncing.Protocol;
+using EnemySyncRevamped.Protocol;
 
-namespace EnemySyncing.Client;
+namespace EnemySyncRevamped.Client;
 
 /// <summary>
-/// BepInEx config (BepInEx/config/bg52.enemysync.ssmp.cfg). The gameplay values are taken
+/// BepInEx config (BepInEx/config/leanzo.enemysyncrevamped.cfg). The gameplay values are taken
 /// from the host and sent to everyone; the others are per player.
 /// </summary>
 internal static class ModConfig {

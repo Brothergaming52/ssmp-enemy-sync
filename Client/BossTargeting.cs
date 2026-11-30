@@ -1,10 +1,10 @@
 using System.Collections.Generic;
-using EnemySyncing.Core;
-using EnemySyncing.Protocol;
+using EnemySyncRevamped.Core;
+using EnemySyncRevamped.Protocol;
 using TMPro;
 using UnityEngine;
 
-namespace EnemySyncing.Client;
+namespace EnemySyncRevamped.Client;
 
 /// <summary>
 /// Large enemies switch between players every so often instead of chasing only their owner.
