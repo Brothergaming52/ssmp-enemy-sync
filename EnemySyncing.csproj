@@ -5,8 +5,14 @@
         <Nullable>enable</Nullable>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <AssemblyName>EnemySyncing</AssemblyName>
-        <Version>1.0.1</Version>
+        <Version>2.0.0</Version>
     </PropertyGroup>
+
+    <ItemGroup>
+        <!-- Tests live in their own project and compile the Core folder themselves. -->
+        <Compile Remove="tests/**" />
+        <None Remove="tests/**" />
+    </ItemGroup>
 
     <ItemGroup>
         <PackageReference Include="BepInEx.Core" Version="5.4.21" IncludeAssets="compile" PrivateAssets="all"/>
