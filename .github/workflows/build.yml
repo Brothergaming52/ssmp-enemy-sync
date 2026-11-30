@@ -1,4 +1,4 @@
-name: Build SSMP Enemy Syncing Addon
+name: Build Enemy Sync Revamped
 
 on:
   push:
@@ -20,4 +20,7 @@ jobs:
         dotnet-version: '8.0.x'
 
     - name: Build Addon
-      run: dotnet build EnemySyncing.csproj --configuration Release
+      run: dotnet build EnemySyncRevamped.csproj --configuration Release
+
+    - name: Run Tests
+      run: dotnet test tests/EnemySyncRevamped.Tests/EnemySyncRevamped.Tests.csproj --configuration Release
